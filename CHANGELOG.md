@@ -1,5 +1,208 @@
 # Changelog
 
+## 2.17.0
+
+### Minor Changes
+
+- ee40c45: Add the opt-in `abapfs_run_class` AI tool to run allowlisted ABAP console classes and check long runs later by run ID
+- 58114aa: Improve Agent Chat preferences, attachments, and conversation history.
+
+  - Respect shared VS Code chat preferences for fonts, reasoning and tool expansion, reduced motion, and response-completion notifications.
+  - Show attachment chips with image and text-file previews before and after sending, and reopen attached files at their original location.
+  - Restore saved prompt text, attachment chips, and previews when reopening conversations, keeping expanded file contents out of the displayed prompt.
+  - Clear stale current-file suggestions when their editor closes while preserving explicitly attached files.
+  - Add ABAP FS workspace context only to new conversations, not when loading or resuming history after reconnecting.
+
+- 961bf87: Add System One (Jev/Laya or other decision models) ranking to the object search, source search and find usages tools
+
+### Patch Changes
+
+- 31d5072: Skip syntax-check messages whose related include cannot be mapped, while still publishing the remaining diagnostics.
+- fc8e6f3: Add spreadsheet review uploads to Repository Usage Analysis. XLSX/CSV inventory exports now begin with Selected: enter X to mark an Unclear object Used, or clear to explicitly set it Unclear. Already Used rows are labelled for reference; blank and informational cells leave current decisions unchanged.
+
+  Persist manual decisions separately from usage evidence and respect them during dependency recalculation. Retain original observations and relationship caches, invalidate stale calculation checkpoints after changes, and prompt users to rerun Dependencies. Validate uploads atomically against the analysis and repository keys, and preserve CSV observation dates and job-date evidence without timezone shifts.
+
+## 2.16.2
+
+### Patch Changes
+
+- 6e8cb48: Avoid blocking MCP server startup on persisting the auto-start setting.
+
+## 2.16.1
+
+### Patch Changes
+
+- a2b3c53: switch to OIDC for publishing to VS Code Marketplace
+
+## 2.16.0
+
+### Minor Changes
+
+- 3c43d0c: SAP Testing Framework - give more power to the user, improve helpers
+- 1b4ea23: switch getClient to getOrCreateClient
+- 13c8031: add ABAP documentation tool
+- 5ef60d4: kerberos token negotiation
+
+### Patch Changes
+
+- 9dcf152: remove unused test tool
+- 621897f: Editor activation no longer reports success when SAP keeps the object inactive, refuses to activate when the SAP source differs from the saved editor content, and activates class methods that SAP saved without listing them as inactive, instead of leaving their old code running
+- aacbae5: set canRequestPreApproval to true for all LM tools
+- 7d6f308: show confirmation messages with inputs for all language model tools while they run
+- 114cf22: Data query export: dates stringified by Date.toString() no longer shift to the previous day in timezones behind UTC. Engine limit messages always use English number formatting
+- aacbae5: Explain how to recover when VS Code omits a Copilot tool invocation context while managing subagents.
+- b479e8e: ACP chat fixes
+- ab32c69: editor activation fixes and setting
+- 90920f8: Keep the extension and language server usable when the native Kerberos add-on is unavailable, including on native Windows ARM64. Keep all six supported Kerberos prebuilds in one VSIX without duplicate build-host binaries.
+- ab32c69: Gate single-object activation verification and omitted-method recovery behind the default-off experimental setting abapfs.activation.experimentalVerification. Reuse edit verification's conservative source comparison, parse method boundaries safely, preserve the pre-activation recovery snapshot, verify recovery writes and active source, and defer success notifications until recovery completes.
+- d52589b: Kerberos SSO: send an Accept header in the handshake and authenticate ADT requests with the SSO cookies only, without a placeholder Basic password
+- dd1abef: MCP server: upgrade to MCP TypeScript SDK v2, support clients using the new `server/discover` handshake, advertise each tool's original input schema, and share the general ABAP FS skills with MCP clients (respecting the skills you switch off)
+
+## 2.15.0
+
+### Minor Changes
+
+- 38a63af: update adt api to effect based vs axios
+
+### Patch Changes
+
+- 778b848: BTP object creation fixes
+
+## 2.14.0
+
+### Minor Changes
+
+- c5d1504: SAP Data Workbook: export a single cell's output, and name exported outputs (Excel tabs, CSV files, headings) after the cell name or `display.*` title
+- 6d7e40b: add optional landscape and clientType fields to connection settings and the Connection Manager, so AI tools can tell systems apart
+- 9e67743: Repository Usage Analysis
+
+### Patch Changes
+
+- d51bda5: fix ci
+- b24695c: add OS level notifications
+
+## 2.13.1
+
+### Patch Changes
+
+- 97f4e4c: update testing subagents
+- 36cb370: update readme
+- 97f4e4c: add option to permanently dismiss plaintext password warning
+- 5c9548c: remove object creation interceptor
+
+## 2.13.0
+
+### Minor Changes
+
+- b2dec9c: Add Agent Chat (experimental): a chat panel that connects to external coding agents such as Claude Code, Codex, Gemini CLI or the GitHub Copilot CLI over the Agent Client Protocol (ACP). SAP objects show up to the agent as virtual folders served by ABAP FS, and the agent can also use the ABAP FS MCP server tools over HTTP or a stdio bridge. The panel supports agent presets, conversation history, modes, model selection, file attachments, permission and elicitation prompts, terminals, protocol traffic logging and Max the chat pet. Configure it with the `abapfs.acp.*` settings; new Agent Chat docs are included.
+
+  Make `replace_string_in_abap_object` a regular ABAP FS LM tool, so Copilot and every MCP client can use it. Writes to the same object now run one at a time. The new `abapfs.mcpServer.exposeEditTool` setting controls whether MCP clients get the edit tool. Add an optional Keep/Undo/Show Diff review for edits made with the tool (`abapfs.editReview.enabled`).
+
+  Add filtering by source and severity and paged results to `get_abap_diagnostics` (#630).
+
+  Add `abapfs.unitTests.noAutoActivate`. When it is on, the unit test tool skips auto-activation and refuses to run tests if the object or its owning class has inactive changes (#632).
+
+  Fix object creation and transport selection when SAP rejects the generic `application/*` content type or the transport info check fails: object creation now sends the specific content type, and if the transport check fails you are asked for a transport (or the save is treated as local for `$TMP`) instead of getting an error. If a transport is already known, it is reused (#293).
+
+### Patch Changes
+
+- c19f13e: Max - dramatic exit
+
+## 2.12.0
+
+### Minor Changes
+
+- 64b135c: fix browser SSO auth handling and improve connection lifecycle management
+- 765ae48: refactor SSO support, moving logic in abap-adt-api
+- 44aba90: add optional option to open native SAP GUI via command line instead of creating a .sap shortcut file.
+- a9f1744: Expand repository comparison with Copilot-assisted apply: raw or formatted planning, user-saved object selections, per-object decisions, transport checks, apply and activation history, and richer table filtering and import/export. Formatted comparisons use ABAPLint to produce normalized source snapshots with class-method ordering in a worker pool. Add tools to prepare plans, apply selected objects, inspect workflow state, and record activation outcomes.
+
+  Make ABAP writes transport-aware, with existing, new, or local transport choices, target-status validation, one-shot save intents, and saved-source verification. Strengthen activation handling for programs, includes, and classes, including saving dirty documents and tracking activation outcomes. Add transport-status and next-save tools, plus MCP support for transport-aware source replacement.
+
+  Add the repository-assisted-apply agent and skill, and integrate skill and subagent configuration. Source-reading tools can explicitly select active or inactive versions.
+
+### Patch Changes
+
+- a9f1744: Enforce shared SQL input validation for direct MCP calls as well as Copilot preparation. Insert source replacement text literally and reject ambiguous matches after line-ending normalization. Decode all remote filesystem writes as UTF-8, including plain Uint8Array views. Return initialized language-server clients on the first lookup and share concurrent initialization so each connection gets one refresh timer, with handled and non-overlapping scheduled refreshes.
+- 95e8f3a: add paging to ATC tool, fix ATC result parsing
+- b45f2ea: text elements improvements and fixes
+- 4fc15d3: add few more AI clients in docs
+- 960ca01: update docs about vs code proxy support
+- 2d1b328: Normalize the usage-references namespace prefix so where-used lookups work across SAP systems.
+
+## 2.11.1
+
+### Patch Changes
+
+- a733b4d: `abapfs.startMcpServer` now returns the MCP server status (`isRunning`, actual `port`, `url`), also when the server is already running
+
+## 2.11.0
+
+### Minor Changes
+
+- b864a3c: SAP Data Workbook: new language model tool `abapfs_workbook_cell_settings` lets Copilot (and MCP clients) read and set cell names, system markers and row limits, which notebook editing tools cannot set; the sap-data-workbook skill uses it, so a cross-system workbook is ready for Run All without clicking markers.
+- 0556fdf: SAP Data Workbook: export a workbook from the toolbar — pick any of data, code and comments and save as PDF, HTML, JSON, XML, Excel, CSV, Word or Markdown, with SQL/JavaScript cells and JSON/XML outputs as labelled, syntax-highlighted code blocks; toolbar buttons collapse or expand all code and all outputs; the sap-data-workbook skill describes the new workbook features.
+- 9640b17: SAP Data Workbook: JavaScript cells can show formatted output with `display.table` (wrapped, status-coloured tables), `display.markdown`, `display.html`, `display.json`, `display.xml`, `display.text` and `display.all`; result tables wrap long values by default (new setting `abapfs.workbook.tableWrap`) and show dates as YYYY-MM-DD; a failing JavaScript cell shows its error message instead of `undefined`.
+- 96a9a20: SAP Data Workbook: name cells and reference them by name (`cells.name` in JavaScript, `${cells.name.result.FIELD}` in SQL); names survive inserting, moving and deleting cells, renaming offers to update references, and results stay attached to their cell when cells move.
+- 2bdd6be: SAP Data Workbook: set a system per ABAP SQL cell with sticky system markers, so Run All runs each section on its own SAP system after one confirmation of the plan; markers that are not connected can be mapped to a connected system, SQL results record the system they ran on, and a Show Run Plan command lists the system of every cell.
+
+## 2.10.3
+
+### Patch Changes
+
+- aff39c4: add Laya system one model support
+- 4bc8344: Migrate the extension and language server to ESM-compatible TypeScript and runtime configuration while preserving the existing bundled entry points and Playwright runtime behavior.
+- 1aebc82: Complete the ESM migration for SAP UI testing and the build scripts. The managed test folder is now marked as an ES module, its Playwright config is emitted as `playwright.config.mjs`, and the generated `@playwright/test` wrapper gained an ESM entry point so specs can import `test` and `expect` as named exports. Pins `vscode-languageserver-protocol` to the version the language server expects, restores the missing `@typesafe-ai/sdk` dependency, and runs bundling and type-checking in parallel so `pnpm build` covers both.
+- cf562f9: Modernize dependency usage, repository configuration, CI, documentation, and packaging while retaining the extension's existing runtime contracts.
+- 0e75f67: Migrate the build system from Webpack to tsdown (Rolldown + Oxc under the hood).
+
+  The extension, notebook JS worker, language server, and SAP testing runtime now bundle with
+  tsdown. Behavioral contracts are preserved: CommonJS output, externals (`vscode`,
+  `@playwright/test`), the vendored Playwright `node_modules` layout, and `keep_classnames`
+  minification. No runtime behavior change; clean builds are dramatically faster and the
+  packaged VSIX is slightly smaller. Removes webpack, webpack-cli, ts-loader,
+  terser-webpack-plugin, and copy-webpack-plugin.
+
+- f54cd20: fix build with pnpm
+- 4fbaaf7: fix watch tasks and add typechecking
+- ccc909e: Replace the Jest test runner with named Vitest projects across the client, server, and workspace modules while preserving the existing test coverage and behavior.
+
+## 2.10.2
+
+### Patch Changes
+
+- 71e6591: Jev playground
+
+## 2.10.1
+
+### Patch Changes
+
+- 87c660e: fix change password command call
+- de2ae6d: speed up build
+- c171f5b: Repository comparison Improvements and fixes
+- 2f703b2: fix code completion
+- 1e78375: Migrate the build system from Webpack to tsdown (Rolldown + Oxc under the hood).
+
+  The extension, notebook JS worker, language server, and SAP testing runtime now bundle with
+  tsdown. Behavioral contracts are preserved: CommonJS output, externals (`vscode`,
+  `@playwright/test`), the vendored Playwright `node_modules` layout, and `keep_classnames`
+  minification. No runtime behavior change; clean builds are dramatically faster and the
+  packaged VSIX is slightly smaller. Removes webpack, webpack-cli, ts-loader,
+  terser-webpack-plugin, and copy-webpack-plugin.
+
+## 2.10.0
+
+### Minor Changes
+
+- e5a94ce: Repository Comparison Workflows
+
+## 2.9.1
+
+### Patch Changes
+
+- 4963169: code completion fixes
+- 1f80cd4: add option to control skills visibility
+
 ## 2.9.0
 
 ### Minor Changes

@@ -1,4 +1,13 @@
-import { LogData } from "abap-adt-api"
+import { type LogData } from "abap-adt-api"
+export {
+  assertKerberosPlatformSupported,
+  createKerberosSessionOptions,
+  createNegotiateExtension,
+  kerberosFailureDetails,
+  kerberosService
+} from "./kerberos"
+export type { KerberosContext, KerberosTrace } from "./kerberos"
+
 export enum Methods {
   objectDetails = "vscabap.objDetails",
   readConfiguration = "vscabap.readConfig",
@@ -10,9 +19,17 @@ export enum Methods {
   updateMainProgram = "vscabap.updateMain",
   getToken = "vscabap.getToken",
   getAuthHeaders = "vscabap.getAuthHeaders",
+  recoverBrowserSso = "vscabap.recoverBrowserSso",
+  storeBrowserSsoCookies = "vscabap.storeBrowserSsoCookies",
   triggerSyntaxCheck = "vscabap.triggerSyntaxCheck",
   commLogEntry = "vscabap.commLogEntry",
-  commLogToggle = "vscabap.commLogToggle"
+  commLogToggle = "vscabap.commLogToggle",
+  browserSsoLogin = "vscabap.browserSsoLogin"
+}
+
+export interface BrowserSsoCookieUpdate {
+  connId: string
+  cookieHeader: string
 }
 
 export interface AbapObjectDetail {

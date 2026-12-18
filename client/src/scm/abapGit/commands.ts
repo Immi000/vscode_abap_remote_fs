@@ -1,26 +1,26 @@
 import {
-  SourceControlResourceGroup,
-  SourceControlResourceState,
-  SourceControl,
-  Memento,
+  type SourceControlResourceGroup,
+  type SourceControlResourceState,
+  type SourceControl,
+  type Memento,
   commands,
-  QuickPickItem,
+  type QuickPickItem,
   Uri,
-  SourceControlResourceDecorations
+  type SourceControlResourceDecorations
 } from "vscode"
 import { command, AbapFsCommands } from "../../commands"
 import {
   refresh,
   fromSC,
-  AgResState,
+  type AgResState,
   isAgResState,
   fromGroup,
   UNSTAGED,
   STAGED,
-  ScmData,
+  type ScmData,
   fileUri,
   IGNORED,
-  AgResGroup,
+  type AgResGroup,
   scmData,
   scmKey
 } from "./scm"
@@ -39,14 +39,14 @@ import {
 } from "../../lib"
 import { map, isNone, none, fromEither, isSome } from "fp-ts/lib/Option"
 import { dataCredentials, listPasswords, deletePassword, deleteDefaultUser } from "./credentials"
-import { GitStagingFile, GitStaging } from "abap-adt-api"
+import { type GitStagingFile, type GitStaging } from "abap-adt-api"
 import { context } from "../../extension"
 import { selectTransport } from "../../adt/AdtTransports"
 import { pickAdtRoot } from "../../config"
 import { isRight, isLeft } from "fp-ts/lib/Either"
 import { confirmPull, packageUri } from "../../views/abapgit"
 import { assertWriteAllowed, packageTarget } from "../../services/writePolicy"
-import { getClient, uriRoot } from "../../adt/conections"
+import { getOrCreateClient, uriRoot } from "../../adt/conections"
 import { funWindow as window } from "../../services/funMessenger"
 
 let commitStore: Memento
@@ -184,7 +184,7 @@ export class GitCommands {
     toPush.author = { name, email }
     toPush.committer = { name, email }
     toPush.comment = comment
-    const client = getClient(data.connId)
+    const client = await getOrCreateClient(data.connId)
     try {
       await withp("Committing...", async () => {
         await client.pushRepo(data.repo, toPush, user, password)
@@ -206,7 +206,7 @@ export class GitCommands {
     if (await confirmPull(data.repo.sapPackage))
       return withp("Pulling repo", async () => {
         await assertWriteAllowed(packageTarget(data.connId, data.repo.sapPackage), "write")
-        const client = await getClient(data.connId)
+        const client = await getOrCreateClient(data.connId)
         await dataCredentials(data)
         const uri = await packageUri(client, data.repo.sapPackage)
         const transport = await selectTransport(uri, data.repo.sapPackage, client)
@@ -266,7 +266,7 @@ export class GitCommands {
   @logErrors(AbapFsCommands.agitresetPwd)
   private static async resetCmd() {
     const fsRoot = await pickAdtRoot()
-    const client = fsRoot && getClient(fsRoot.uri.authority)
+    const client = fsRoot && (await getOrCreateClient(fsRoot.uri.authority))
     const repos = client && (await client.gitRepos())
     if (!fsRoot || !repos?.length) return
 
@@ -300,7 +300,7 @@ export class GitCommands {
   @logErrors(AbapFsCommands.agitBranch)
   private async switchBranch(data: ScmData) {
     const { password = "", user = "" } = data.credentials || {}
-    const client = getClient(data.connId)
+    const client = await getOrCreateClient(data.connId)
     const branch = await client.gitExternalRepoInfo(data.repo.url, user, password)
     const candidates = branch.branches.map(b => {
       const o: QuickPickItem = {

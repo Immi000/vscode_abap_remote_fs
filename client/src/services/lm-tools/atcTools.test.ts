@@ -1,73 +1,92 @@
-jest.mock(
-  "vscode",
-  () => ({
-    LanguageModelToolResult: jest.fn().mockImplementation((parts: any[]) => ({ parts })),
-    LanguageModelTextPart: jest.fn().mockImplementation((text: string) => ({ text })),
-    MarkdownString: jest.fn().mockImplementation((text: string) => ({ text })),
-    Uri: {
-      parse: jest.fn((s: string) => {
-        const rest = s.split("//")[1] || ""
-        const pathStart = rest.indexOf("/")
-        return {
-          toString: () => s,
-          authority: pathStart >= 0 ? rest.slice(0, pathStart) : rest,
-          path: pathStart >= 0 ? rest.slice(pathStart) : ""
-        }
-      })
-    },
-    ProgressLocation: { Notification: 1 },
-    workspace: {
-      openTextDocument: jest.fn().mockResolvedValue({}),
-      fs: { readFile: jest.fn() }
-    },
-    lm: { registerTool: jest.fn(() => ({ dispose: jest.fn() })) }
+vi.mock("vscode", () => ({
+  LanguageModelToolResult: vi.fn().mockImplementation(function (parts: any[]) {
+    return { parts }
   }),
-  { virtual: true }
-)
+  LanguageModelTextPart: vi.fn().mockImplementation(function (text: string) {
+    return { text }
+  }),
+  MarkdownString: vi.fn().mockImplementation(function (text: string) {
+    return { text }
+  }),
+  Uri: {
+    parse: vi.fn(function (s: string) {
+      const rest = s.split("//")[1] || ""
+      const pathStart = rest.indexOf("/")
+      return {
+        toString: () => s,
+        authority: pathStart >= 0 ? rest.slice(0, pathStart) : rest,
+        path: pathStart >= 0 ? rest.slice(pathStart) : ""
+      }
+    })
+  },
+  ProgressLocation: { Notification: 1 },
+  workspace: {
+    openTextDocument: vi.fn().mockResolvedValue({}),
+    fs: { readFile: vi.fn() }
+  },
+  lm: {
+    registerTool: vi.fn(function () {
+      return { dispose: vi.fn() }
+    })
+  }
+}))
 
-jest.mock("../../adt/conections", () => ({
-  getOrCreateRoot: jest.fn(),
-  abapUri: jest.fn(),
-  getClient: jest.fn()
+vi.mock("../../adt/conections", () => ({
+  getOrCreateRoot: vi.fn(),
+  abapUri: vi.fn(),
+  getOrCreateClient: vi.fn()
 }))
-jest.mock("../telemetry", () => ({ logTelemetry: jest.fn() }))
-jest.mock("./toolRegistry", () => ({
-  registerToolWithRegistry: jest.fn(() => ({ dispose: jest.fn() }))
+vi.mock("../telemetry", () => ({ logTelemetry: vi.fn() }))
+vi.mock("./toolRegistry", () => ({
+  registerToolWithRegistry: vi.fn(function () {
+    return { dispose: vi.fn() }
+  })
 }))
-jest.mock("../abapSearchService", () => ({ getSearchService: jest.fn() }))
-jest.mock("../../adt/packageUri", () => ({ packageUri: jest.fn() }))
-jest.mock("../funMessenger", () => ({
+vi.mock("../abapSearchService", () => ({ getSearchService: vi.fn() }))
+vi.mock("../../adt/packageUri", () => ({ packageUri: vi.fn() }))
+vi.mock("../funMessenger", () => ({
   funWindow: {
     activeTextEditor: undefined,
     visibleTextEditors: [],
-    showTextDocument: jest.fn(),
-    withProgress: jest.fn((_opts: any, cb: any) => cb())
+    showTextDocument: vi.fn(),
+    withProgress: vi.fn(function (_opts: any, cb: any) {
+      return cb()
+    })
   }
 }))
-jest.mock("../../views/abaptestcockpit", () => ({
+vi.mock("../../views/abaptestcockpit", () => ({
   atcProvider: {
-    runAnalysis: jest.fn(),
-    runInspector: jest.fn(),
-    runInspectorByAdtUrl: jest.fn(),
-    findings: jest.fn(() => [])
+    runAnalysis: vi.fn(),
+    runInspector: vi.fn(),
+    runInspectorByAdtUrl: vi.fn(),
+    findings: vi.fn(function () {
+      return []
+    })
   }
 }))
-jest.mock("../../views/abaptestcockpit/decorations", () => ({ getATCDecorations: jest.fn() }))
-jest.mock("../../adt/atcVariants", () => ({ listAtcVariants: jest.fn() }))
+vi.mock("../../views/abaptestcockpit/decorations", () => ({ getATCDecorations: vi.fn() }))
+vi.mock("../../views/abaptestcockpit/view", () => ({
+  hasExemption: (finding: { exemptionApproval?: string; noExemption?: string }) =>
+    !!finding.exemptionApproval && finding.noExemption !== "true"
+}))
+vi.mock("../../adt/atcVariants", () => ({ listAtcVariants: vi.fn() }))
 
-jest.mock("./toolGuard", () => ({
-  assertToolInvocationAuthorized: jest.fn(),
-  isToolInvocationAuthorized: jest.fn(() => true)
+vi.mock("./toolGuard", () => ({
+  assertToolInvocationAuthorized: vi.fn(),
+  isToolInvocationAuthorized: vi.fn(function () {
+    return true
+  })
 }))
 import { RunATCAnalysisTool, GetATCDecorationsTool } from "./atcTools"
 import { getSearchService } from "../abapSearchService"
-import { getOrCreateRoot, abapUri, getClient } from "../../adt/conections"
+import { getOrCreateRoot, abapUri, getOrCreateClient } from "../../adt/conections"
 import { logTelemetry } from "../telemetry"
 import { funWindow as window } from "../funMessenger"
 import { getATCDecorations } from "../../views/abaptestcockpit/decorations"
 import { atcProvider } from "../../views/abaptestcockpit"
 import { listAtcVariants } from "../../adt/atcVariants"
 import { packageUri } from "../../adt/packageUri"
+import type { Mock } from "vitest"
 
 const mockToken = {} as any
 
@@ -75,8 +94,8 @@ function makeOptions(input: any = {}) {
   return { input } as any
 }
 
-const mockSearcher = { searchObjects: jest.fn() }
-const mockRoot = { findByAdtUri: jest.fn() }
+const mockSearcher = { searchObjects: vi.fn() }
+const mockRoot = { findByAdtUri: vi.fn() }
 const mockClient = {}
 
 describe("RunATCAnalysisTool - prepareInvocation validation", () => {
@@ -84,10 +103,10 @@ describe("RunATCAnalysisTool - prepareInvocation validation", () => {
 
   beforeEach(() => {
     tool = new RunATCAnalysisTool()
-    jest.clearAllMocks()
-    ;(getSearchService as jest.Mock).mockReturnValue(mockSearcher)
-    ;(getOrCreateRoot as jest.Mock).mockResolvedValue(mockRoot)
-    ;(getClient as jest.Mock).mockReturnValue(mockClient)
+    vi.clearAllMocks()
+    ;(getSearchService as Mock).mockReturnValue(mockSearcher)
+    ;(getOrCreateRoot as Mock).mockResolvedValue(mockRoot)
+    ;(getOrCreateClient as Mock).mockResolvedValue(mockClient)
     ;(window as any).activeTextEditor = undefined
   })
 
@@ -160,10 +179,10 @@ describe("RunATCAnalysisTool - invoke", () => {
 
   beforeEach(() => {
     tool = new RunATCAnalysisTool()
-    jest.clearAllMocks()
-    ;(getSearchService as jest.Mock).mockReturnValue(mockSearcher)
-    ;(getOrCreateRoot as jest.Mock).mockResolvedValue(mockRoot)
-    ;(getClient as jest.Mock).mockReturnValue(mockClient)
+    vi.clearAllMocks()
+    ;(getSearchService as Mock).mockReturnValue(mockSearcher)
+    ;(getOrCreateRoot as Mock).mockResolvedValue(mockRoot)
+    ;(getOrCreateClient as Mock).mockResolvedValue(mockClient)
     ;(window as any).activeTextEditor = undefined
   })
 
@@ -199,7 +218,7 @@ describe("RunATCAnalysisTool - invoke", () => {
     ;(window as any).activeTextEditor = {
       document: { uri: { scheme: "file", authority: "" } }
     }
-    ;(abapUri as jest.Mock).mockReturnValue(false)
+    ;(abapUri as Mock).mockReturnValue(false)
     await expect(tool.invoke(makeOptions({ useActiveFile: true }), mockToken)).rejects.toThrow(
       "not an ABAP document"
     )
@@ -222,7 +241,7 @@ describe("RunATCAnalysisTool - invoke", () => {
   })
 
   it("passes variantName through to atcProvider.runInspector", async () => {
-    ;(atcProvider.runInspector as jest.Mock).mockResolvedValue("MYVARIANT")
+    ;(atcProvider.runInspector as Mock).mockResolvedValue("MYVARIANT")
     await tool.invoke(
       makeOptions({
         objectUri: "adt://dev100/sap/bc/adt/programs/programs/zprog",
@@ -235,12 +254,13 @@ describe("RunATCAnalysisTool - invoke", () => {
       expect.anything(),
       undefined,
       "MYVARIANT",
-      false
+      false,
+      expect.any(Function)
     )
   })
 
   it("calls atcProvider.runInspector with undefined variant when not provided", async () => {
-    ;(atcProvider.runInspector as jest.Mock).mockResolvedValue("DEFAULT")
+    ;(atcProvider.runInspector as Mock).mockResolvedValue("DEFAULT")
     await tool.invoke(
       makeOptions({
         objectUri: "adt://dev100/sap/bc/adt/programs/programs/zprog",
@@ -252,14 +272,15 @@ describe("RunATCAnalysisTool - invoke", () => {
       expect.anything(),
       undefined,
       undefined,
-      false
+      false,
+      expect.any(Function)
     )
     expect(window.withProgress).not.toHaveBeenCalled()
   })
 
   it("routes package names through the raw ADT URL path silently", async () => {
-    ;(packageUri as jest.Mock).mockResolvedValue("/sap/bc/adt/packages/zpkg")
-    ;(atcProvider.runInspectorByAdtUrl as jest.Mock).mockResolvedValue("DEFAULT")
+    ;(packageUri as Mock).mockResolvedValue("/sap/bc/adt/packages/zpkg")
+    ;(atcProvider.runInspectorByAdtUrl as Mock).mockResolvedValue("DEFAULT")
 
     await tool.invoke(
       makeOptions({ objectName: "ZPKG", connectionId: "DEV100", scope: "package" }),
@@ -271,14 +292,15 @@ describe("RunATCAnalysisTool - invoke", () => {
       "/sap/bc/adt/packages/zpkg",
       "dev100",
       undefined,
-      false
+      false,
+      expect.any(Function)
     )
     expect(getSearchService).not.toHaveBeenCalled()
     expect(window.withProgress).not.toHaveBeenCalled()
   })
 
   it("routes transport names through the raw ADT URL path silently", async () => {
-    ;(atcProvider.runInspectorByAdtUrl as jest.Mock).mockResolvedValue("DEFAULT")
+    ;(atcProvider.runInspectorByAdtUrl as Mock).mockResolvedValue("DEFAULT")
 
     await tool.invoke(
       makeOptions({ objectName: "GEDK933871", connectionId: "DEV100", scope: "transport" }),
@@ -289,15 +311,16 @@ describe("RunATCAnalysisTool - invoke", () => {
       "/sap/bc/adt/cts/transportrequests/GEDK933871",
       "dev100",
       undefined,
-      false
+      false,
+      expect.any(Function)
     )
     expect(getSearchService).not.toHaveBeenCalled()
     expect(window.withProgress).not.toHaveBeenCalled()
   })
 
   it("passes showUi through for visible package analysis", async () => {
-    ;(packageUri as jest.Mock).mockResolvedValue("/sap/bc/adt/packages/zpkg")
-    ;(atcProvider.runInspectorByAdtUrl as jest.Mock).mockResolvedValue("DEFAULT")
+    ;(packageUri as Mock).mockResolvedValue("/sap/bc/adt/packages/zpkg")
+    ;(atcProvider.runInspectorByAdtUrl as Mock).mockResolvedValue("DEFAULT")
 
     await tool.invoke(
       makeOptions({
@@ -313,9 +336,162 @@ describe("RunATCAnalysisTool - invoke", () => {
       "/sap/bc/adt/packages/zpkg",
       "dev100",
       undefined,
-      true
+      true,
+      expect.any(Function)
     )
     expect(window.withProgress).toHaveBeenCalled()
+  })
+})
+
+describe("RunATCAnalysisTool - cached pages", () => {
+  let tool: RunATCAnalysisTool
+  const readResult = async (input: Record<string, unknown>) => {
+    const result = (await tool.invoke(makeOptions(input), mockToken)) as any
+    return JSON.parse(result.parts[0].text)
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    tool = new RunATCAnalysisTool()
+    ;(window as any).visibleTextEditors = []
+    ;(atcProvider.runInspector as Mock).mockImplementation(async (...args: any[]) => {
+      args[4]([
+        {
+          name: "ZTEST",
+          type: "CLAS",
+          findings: Array.from({ length: 63 }, (_, index) => ({
+            messageTitle: `Finding ${index + 1}`,
+            checkTitle: "Check",
+            checkId: "CHECK_ID",
+            priority: 1,
+            exemptionApproval: "-",
+            noExemption: index === 62 ? "false" : "true",
+            location: { uri: "/source" },
+            start: { line: index, character: 0 },
+            fileuri: "adt://dev100/source",
+            link: { href: "/documentation" }
+          }))
+        }
+      ])
+      return "DEFAULT"
+    })
+  })
+
+  afterEach(() => vi.useRealTimers())
+
+  it("returns bounded one-based pages from the same snapshot without rerunning ATC", async () => {
+    const first = await readResult({ objectUri: "adt://dev100/source" })
+    expect(first).toMatchObject({
+      resultStart: 1,
+      resultEnd: 25,
+      returned: 25,
+      hasMore: true,
+      nextStart: 26
+    })
+    expect(first.summary).toMatchObject({ totalFindings: 63, errors: 63, exempted: 1 })
+    expect(first.findings[0].finding).toMatchObject({ hasExemption: false, exemptionStatus: null })
+    const second = await readResult({ resultId: first.resultId, resultStart: first.nextStart })
+    expect(second).toMatchObject({
+      resultId: first.resultId,
+      resultStart: 26,
+      resultEnd: 50,
+      nextStart: 51
+    })
+    expect(second.findings[0].finding.messageTitle).toBe("Finding 26")
+    const last = await readResult({ resultId: first.resultId, resultStart: 51 })
+    expect(last).toMatchObject({
+      resultStart: 51,
+      resultEnd: 63,
+      returned: 13,
+      hasMore: false,
+      nextStart: null
+    })
+    expect(atcProvider.runInspector).toHaveBeenCalledTimes(1)
+    expect(atcProvider.findings).not.toHaveBeenCalled()
+  })
+
+  it("can omit detail fields and retrieve them later without mutating the cache", async () => {
+    const first = await readResult({
+      objectUri: "adt://dev100/source",
+      includeUri: false,
+      includeDocUri: false,
+      includeCheckIds: false
+    })
+    expect(first.summary).not.toHaveProperty("targetUri")
+    expect(first.findings[0].finding.location).not.toHaveProperty("uri")
+    expect(first.findings[0].finding).not.toHaveProperty("docUri")
+    expect(first.findings[0].finding).not.toHaveProperty("checkId")
+    const detailed = await readResult({ resultId: first.resultId, resultStart: 1, resultEnd: 1 })
+    expect(detailed.findings[0].finding).toMatchObject({
+      docUri: "/documentation",
+      checkId: "CHECK_ID",
+      location: { uri: "adt://dev100/source" }
+    })
+  })
+
+  it("rejects missing and expired IDs without running ATC", async () => {
+    vi.useFakeTimers()
+    const missing = await readResult({ resultId: "missing" })
+    expect(missing.error).toBe("ATC_RESULT_EXPIRED")
+    expect(atcProvider.runInspector).not.toHaveBeenCalled()
+    const first = await readResult({ objectUri: "adt://dev100/source" })
+    const initialExpiry = Date.parse(first.expiresAt)
+    expect(initialExpiry - Date.now()).toBe(90 * 60 * 1000)
+    vi.advanceTimersByTime(89 * 60 * 1000)
+    const refreshed = await readResult({ resultId: first.resultId })
+    expect(Date.parse(refreshed.expiresAt) - Date.now()).toBe(90 * 60 * 1000)
+    vi.advanceTimersByTime(89 * 60 * 1000)
+    expect((await readResult({ resultId: first.resultId })).error).toBeUndefined()
+    vi.advanceTimersByTime(90 * 60 * 1000)
+    const expired = await readResult({ resultId: first.resultId })
+    expect(expired.error).toBe("ATC_RESULT_EXPIRED")
+    expect(atcProvider.runInspector).toHaveBeenCalledTimes(1)
+  })
+
+  it("validates ranges before running ATC", async () => {
+    for (const range of [
+      { resultStart: 0 },
+      { resultStart: 2, resultEnd: 1 },
+      { resultEnd: 101 },
+      { resultStart: 1.5 }
+    ]) {
+      await expect(readResult({ objectUri: "adt://dev100/source", ...range })).rejects.toThrow()
+    }
+    expect(atcProvider.runInspector).not.toHaveBeenCalled()
+  })
+
+  it("returns an empty final page beyond the end", async () => {
+    const first = await readResult({ objectUri: "adt://dev100/source" })
+    const empty = await readResult({ resultId: first.resultId, resultStart: 100 })
+    expect(empty).toMatchObject({
+      returned: 0,
+      resultStart: null,
+      resultEnd: null,
+      hasMore: false,
+      nextStart: null
+    })
+  })
+
+  it("allows cached preparation without a target and rejects a different connection", async () => {
+    const prepared = await tool.prepareInvocation(makeOptions({ resultId: "cached" }), mockToken)
+    expect(prepared.confirmationMessages?.title).toBe("Read Cached ATC Findings")
+    expect((prepared.confirmationMessages?.message as any).text).toContain("cached")
+    const first = await readResult({ objectUri: "adt://dev100/source" })
+    await expect(
+      readResult({ resultId: first.resultId, connectionId: "other100" })
+    ).rejects.toThrow("different connectionId")
+  })
+
+  it("runs a fresh analysis when no resultId is supplied and bounds cache capacity", async () => {
+    const first = await readResult({ objectUri: "adt://dev100/source" })
+    let latest = first
+    for (let index = 0; index < 20; index++) {
+      latest = await readResult({ objectUri: "adt://dev100/source" })
+    }
+    expect(latest.resultId).not.toBe(first.resultId)
+    expect((await readResult({ resultId: first.resultId })).error).toBe("ATC_RESULT_EXPIRED")
+    expect((await readResult({ resultId: latest.resultId })).returned).toBe(25)
+    expect(atcProvider.runInspector).toHaveBeenCalledTimes(21)
   })
 })
 
@@ -324,8 +500,8 @@ describe("RunATCAnalysisTool - get_atc_variants action", () => {
 
   beforeEach(() => {
     tool = new RunATCAnalysisTool()
-    jest.clearAllMocks()
-    ;(getClient as jest.Mock).mockReturnValue({})
+    vi.clearAllMocks()
+    ;(getOrCreateClient as Mock).mockResolvedValue({})
   })
 
   it("returns error text when connectionId is missing", async () => {
@@ -334,7 +510,7 @@ describe("RunATCAnalysisTool - get_atc_variants action", () => {
   })
 
   it("lists variants using default query and maxItems", async () => {
-    ;(listAtcVariants as jest.Mock).mockResolvedValue([
+    ;(listAtcVariants as Mock).mockResolvedValue([
       { name: "DEFAULT", description: "Default variant" }
     ])
     const result: any = await tool.invoke(
@@ -346,7 +522,7 @@ describe("RunATCAnalysisTool - get_atc_variants action", () => {
   })
 
   it("passes custom query and maxItems through", async () => {
-    ;(listAtcVariants as jest.Mock).mockResolvedValue([])
+    ;(listAtcVariants as Mock).mockResolvedValue([])
     await tool.invoke(
       makeOptions({
         action: "get_atc_variants",
@@ -360,7 +536,7 @@ describe("RunATCAnalysisTool - get_atc_variants action", () => {
   })
 
   it("returns a graceful error message when listAtcVariants throws", async () => {
-    ;(listAtcVariants as jest.Mock).mockRejectedValue(new Error("404 Not Found"))
+    ;(listAtcVariants as Mock).mockRejectedValue(new Error("404 Not Found"))
     const result: any = await tool.invoke(
       makeOptions({ action: "get_atc_variants", connectionId: "dev100" }),
       mockToken
@@ -370,7 +546,7 @@ describe("RunATCAnalysisTool - get_atc_variants action", () => {
   })
 
   it("notes when results are capped at maxItems", async () => {
-    ;(listAtcVariants as jest.Mock).mockResolvedValue([{ name: "V1", description: "" }])
+    ;(listAtcVariants as Mock).mockResolvedValue([{ name: "V1", description: "" }])
     const result: any = await tool.invoke(
       makeOptions({ action: "get_atc_variants", connectionId: "dev100", maxItems: 1 }),
       mockToken
@@ -384,7 +560,7 @@ describe("GetATCDecorationsTool", () => {
 
   beforeEach(() => {
     tool = new GetATCDecorationsTool()
-    jest.clearAllMocks()
+    vi.clearAllMocks()
   })
 
   describe("prepareInvocation", () => {
@@ -396,7 +572,7 @@ describe("GetATCDecorationsTool", () => {
 
   describe("invoke", () => {
     it("logs telemetry", async () => {
-      ;(getATCDecorations as jest.Mock).mockReturnValue({ decorations: [] })
+      ;(getATCDecorations as Mock).mockReturnValue({ decorations: [] })
       await tool.invoke(makeOptions(), mockToken)
       expect(logTelemetry).toHaveBeenCalledWith("tool_get_atc_decorations_called", {
         connectionId: undefined
@@ -404,7 +580,7 @@ describe("GetATCDecorationsTool", () => {
     })
 
     it("returns decorations result", async () => {
-      ;(getATCDecorations as jest.Mock).mockReturnValue({
+      ;(getATCDecorations as Mock).mockReturnValue({
         fileUri: "adt://dev100/path",
         decorations: []
       })
@@ -413,13 +589,13 @@ describe("GetATCDecorationsTool", () => {
     })
 
     it("handles empty decorations", async () => {
-      ;(getATCDecorations as jest.Mock).mockReturnValue({ decorations: [] })
+      ;(getATCDecorations as Mock).mockReturnValue({ decorations: [] })
       const result: any = await tool.invoke(makeOptions(), mockToken)
       expect(result.parts[0].text).toBeDefined()
     })
 
     it("filters by fileUri when provided", async () => {
-      ;(getATCDecorations as jest.Mock).mockReturnValue({
+      ;(getATCDecorations as Mock).mockReturnValue({
         fileUri: "adt://dev100/path",
         decorations: []
       })
@@ -433,7 +609,7 @@ describe("GetATCDecorationsTool", () => {
     })
 
     it("calls getATCDecorations without argument when no fileUri", async () => {
-      ;(getATCDecorations as jest.Mock).mockReturnValue({ decorations: [] })
+      ;(getATCDecorations as Mock).mockReturnValue({ decorations: [] })
       await tool.invoke(makeOptions(), mockToken)
       expect(getATCDecorations).toHaveBeenCalledWith(undefined)
     })

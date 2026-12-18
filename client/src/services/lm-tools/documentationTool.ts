@@ -146,8 +146,19 @@ export class ABAPFSDocumentationTool implements vscode.LanguageModelTool<IDocume
         break
     }
 
+    const target =
+      action === "get_settings" || action === "search_settings" ? "settings" : "documentation"
+    const detail = action?.startsWith("search_")
+      ? `search for: \`${searchQuery}\``
+      : `read lines ${startLine}-${startLine + lineCount - 1}`
+    const confirmationMessages = {
+      title: "ABAP FS Documentation",
+      message: new vscode.MarkdownString(`ABAP FS ${target}: ${detail}`)
+    }
+
     return {
-      invocationMessage: message
+      invocationMessage: message,
+      confirmationMessages
     }
   }
 
@@ -166,7 +177,7 @@ export class ABAPFSDocumentationTool implements vscode.LanguageModelTool<IDocume
     }
 
     const extensionPath = extension.extensionPath
-    // Files are copied by webpack to client/dist/media during build
+    // Files are copied to client/dist/media during build (copy plugin in client/tsdown.config.ts)
     const docsPath = path.join(extensionPath, "client", "dist", "media", "DOCUMENTATION.md")
     const settingsPath = path.join(extensionPath, "client", "dist", "media", "ABAP-FS-SETTINGS.md")
 

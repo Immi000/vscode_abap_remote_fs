@@ -1,31 +1,37 @@
 const mockSettings: Record<string, { globalValue?: unknown; workspaceValue?: unknown }> = {}
 
-jest.mock(
-  "vscode",
-  () => ({
-    workspace: {
-      getConfiguration: jest.fn(() => ({
-        inspect: jest.fn((key: string) => mockSettings[key])
-      }))
-    }
-  }),
-  { virtual: true }
-)
-jest.mock("./funMessenger", () => ({
-  funWindow: { showWarningMessage: jest.fn() }
+vi.mock("vscode", () => ({
+  workspace: {
+    getConfiguration: vi.fn(() => ({
+      inspect: vi.fn((key: string) => mockSettings[key])
+    }))
+  }
 }))
-jest.mock("../adt/conections", () => ({ getRoot: jest.fn() }))
-jest.mock("../adt/AdtTransports", () => ({ selectTransport: jest.fn() }))
-jest.mock("abapfs", () => ({ isAbapStat: (x: any) => !!x?.object }))
-jest.mock("../lib", () => ({
-  log: Object.assign(jest.fn(), { warn: jest.fn(), debug: jest.fn() })
+vi.mock("./funMessenger", () => ({
+  funWindow: { showWarningMessage: vi.fn() }
 }))
-jest.mock("abap-adt-api", () => ({
+vi.mock("../adt/conections", () => ({
+  getOrCreateRoot: vi.fn(),
+  // the connection is not open yet
+  getRoot: vi.fn(() => {
+    throw new Error("not connected")
+  })
+}))
+vi.mock("../adt/AdtTransports", () => ({ selectTransport: vi.fn() }))
+vi.mock("abapfs", () => ({
+  isAbapStat: (x: any) => !!x?.object,
+  isAbapFile: (x: any) => !!x?.object
+}))
+vi.mock("../lib", () => ({
+  log: Object.assign(vi.fn(), { warn: vi.fn(), debug: vi.fn() })
+}))
+vi.mock("abap-adt-api", () => ({
   isGroupType: (t: string) => t === "FUGR/FF" || t === "FUGR/I",
   objectPath: (type: string, name: string) => `/sap/bc/adt/${type}/${name}`.toLowerCase()
 }))
 
 import {
+  assertSaveNotBlocked,
   assertTextElementsAllowed,
   assertWriteAllowed,
   assertWriteAllowedAll,
@@ -33,23 +39,23 @@ import {
   clearWritePolicyPackageCache,
   creationTarget,
   globToRegExp,
-  isMcpInvocation,
   packageFromPath,
   packageTarget,
   readWritePolicyConfig,
-  runAsMcp,
   targetFromAdtObject,
   targetFromObject,
   textElementsTarget,
   WritePolicyError,
-  WriteTarget
+  type WriteTarget
 } from "./writePolicy"
 import { funWindow } from "./funMessenger"
-import { getRoot } from "../adt/conections"
+import { agentSource, runAsAgent } from "./agentContext"
+import { getOrCreateRoot } from "../adt/conections"
 import { log } from "../lib"
+import type { Mock } from "vitest"
 
-const showWarning = funWindow.showWarningMessage as jest.Mock
-const mockGetRoot = getRoot as jest.Mock
+const showWarning = funWindow.showWarningMessage as Mock
+const mockGetRoot = getOrCreateRoot as Mock
 
 const setPolicy = (values: Record<string, unknown>) => {
   for (const key of Object.keys(mockSettings)) delete mockSettings[key]
@@ -83,7 +89,7 @@ const step = (type: string, name: string) =>
   }) as any
 
 beforeEach(() => {
-  jest.clearAllMocks()
+  vi.clearAllMocks()
   clearWritePolicyPackageCache()
   setPolicy({})
 })
@@ -284,37 +290,40 @@ describe("confirm mode", () => {
     await expect(assertWriteAllowed(denied, "delete")).rejects.toThrow(WritePolicyError)
   })
 
-  test("MCP invocations never get the confirm override", async () => {
-    showWarning.mockResolvedValue("Allow once")
-    await expect(runAsMcp(() => assertWriteAllowed(denied, "delete"))).rejects.toThrow(
-      WritePolicyError
-    )
-    expect(showWarning).not.toHaveBeenCalled()
-    expect(log.warn).toHaveBeenCalledWith(expect.stringContaining("source=mcp"))
-  })
+  test.each(["mcp", "agent-chat", "heartbeat"] as const)(
+    "%s calls never get the confirm override",
+    async source => {
+      showWarning.mockResolvedValue("Allow once")
+      await expect(runAsAgent(source, () => assertWriteAllowed(denied, "delete"))).rejects.toThrow(
+        WritePolicyError
+      )
+      expect(showWarning).not.toHaveBeenCalled()
+      expect(log.warn).toHaveBeenCalledWith(expect.stringContaining(`source=${source}`))
+    }
+  )
 
-  test("MCP context survives async boundaries", async () => {
-    const seen = await runAsMcp(async () => {
+  test("the agent context survives async boundaries", async () => {
+    const seen = await runAsAgent("mcp", async () => {
       await new Promise(resolve => setTimeout(resolve, 1))
-      return isMcpInvocation()
+      return agentSource()
     })
-    expect(seen).toBe(true)
-    expect(isMcpInvocation()).toBe(false)
+    expect(seen).toBe("mcp")
+    expect(agentSource()).toBeUndefined()
   })
 
-  test("explicit fromMcp option never confirms", async () => {
+  test("the neverConfirm option blocks without asking", async () => {
     showWarning.mockResolvedValue("Allow once")
-    await expect(assertWriteAllowed(denied, "delete", { fromMcp: true })).rejects.toThrow()
+    await expect(assertWriteAllowed(denied, "delete", { neverConfirm: true })).rejects.toThrow()
     expect(showWarning).not.toHaveBeenCalled()
   })
 
-  test("early check does not prompt outside MCP", async () => {
+  test("early check does not prompt outside agent calls", async () => {
     await expect(assertWriteNotBlocked(denied, "delete")).resolves.toBeUndefined()
     expect(showWarning).not.toHaveBeenCalled()
   })
 
-  test("early check blocks MCP", async () => {
-    await expect(runAsMcp(() => assertWriteNotBlocked(denied, "delete"))).rejects.toThrow()
+  test("early check blocks agent calls", async () => {
+    await expect(runAsAgent("mcp", () => assertWriteNotBlocked(denied, "delete"))).rejects.toThrow()
   })
 })
 
@@ -329,7 +338,7 @@ describe("early check in block mode", () => {
 })
 
 describe("target resolution", () => {
-  const objectPath = jest.fn()
+  const objectPath = vi.fn()
   beforeEach(() => {
     setPolicy({ enabled: true })
     mockGetRoot.mockReturnValue({ service: { objectPath } })
@@ -399,7 +408,7 @@ describe("target resolution", () => {
 
   test("does not contact SAP while the policy is disabled", async () => {
     setPolicy({ enabled: false })
-    const findByAdtUri = jest.fn()
+    const findByAdtUri = vi.fn()
     mockGetRoot.mockReturnValue({ service: { objectPath }, findByAdtUri })
     const obj: any = { type: "PROG/P", name: "ZPROG", path: "/p" }
     obj.lockObject = obj
@@ -422,8 +431,52 @@ describe("target resolution", () => {
     expect(findByAdtUri).not.toHaveBeenCalled()
   })
 
+  test("opens a closed connection, so package rules of a denylist still block", async () => {
+    setPolicy({ enabled: true, mode: "denylist", rules: [{ packages: ["ZPROD"] }] })
+    objectPath.mockResolvedValue([step("DEVC/K", "ZPROD"), step("PROG/P", "ZPROG")])
+
+    await expect(
+      assertTextElementsAllowed(await textElementsTarget("dev100", "ZPROG"))
+    ).rejects.toThrow(WritePolicyError)
+    expect(getOrCreateRoot).toHaveBeenCalledWith("dev100")
+  })
+
+  describe("assertSaveNotBlocked", () => {
+    const uri = { authority: "dev100", path: "/zprog" } as any
+    const getNodeAsync = vi.fn()
+    beforeEach(() => {
+      const object: any = { type: "PROG/P", name: "ZPROG", path: "/p" }
+      object.lockObject = object
+      getNodeAsync.mockResolvedValue({ object })
+      mockGetRoot.mockReturnValue({ service: { objectPath }, getNodeAsync })
+      objectPath.mockResolvedValue([step("DEVC/K", "ZPROD"), step("PROG/P", "ZPROG")])
+    })
+
+    test("refuses a file whose object may not be written", async () => {
+      setPolicy({ enabled: true, rules: [{ packages: ["$TMP"] }] })
+      await expect(assertSaveNotBlocked(uri)).rejects.toThrow(/"write".*PROG\/P ZPROG.*ZPROD/)
+    })
+
+    test("accepts an allowed file", async () => {
+      setPolicy({ enabled: true, rules: [{ packages: ["ZPROD"] }] })
+      await expect(assertSaveNotBlocked(uri)).resolves.toBeUndefined()
+    })
+
+    test("leaves files that are no ABAP source to the file system provider", async () => {
+      setPolicy({ enabled: true, rules: [] })
+      getNodeAsync.mockResolvedValue(undefined)
+      await expect(assertSaveNotBlocked(uri)).resolves.toBeUndefined()
+    })
+
+    test("does not contact SAP while the policy is disabled", async () => {
+      setPolicy({ enabled: false })
+      await assertSaveNotBlocked(uri)
+      expect(mockGetRoot).not.toHaveBeenCalled()
+    })
+  })
+
   describe("targetFromAdtObject", () => {
-    const findByAdtUri = jest.fn()
+    const findByAdtUri = vi.fn()
     beforeEach(() => {
       setPolicy({ enabled: true })
       mockGetRoot.mockReturnValue({ service: { objectPath }, findByAdtUri })

@@ -20,6 +20,8 @@ This is a high-level summary. See the left navigation for full feature pages.
 |------|-------------|
 | **AI-Powered Development** | 40 tools give Copilot deep SAP awareness — search objects, read code, run tests, explain dumps, all via natural language |
 | **Edit & Activate** | Browse, open, edit, and activate ABAP objects on the live system |
+| **Repository Comparison** | [Discover and compare scoped repositories](#repository-comparison) across two systems, export results, and prepare reviewed assisted-apply plans |
+| **Repository Usage** | [Review evidence of object usage](#repository-usage-analysis) from workload, jobs, and dependencies; investigate Unclear objects and export results or issues |
 | **Editor Experience** | Enhanced hover info, custom editors, object properties, and dedicated ABAP views/panels |
 | **Debug** | Full ABAP debugger with breakpoints, variable inspection, stepping, and debug recording |
 | **Test** | Run unit tests, create test classes, generate test documentation |
@@ -44,8 +46,12 @@ This is a high-level summary. See the left navigation for full feature pages.
 
 ## Using a non-GitHub Copilot AI tool?
 
-Works with **Cursor, Claude Code, Windsurf, Claude Desktop**, and any MCP-compatible client.  
+Works with **Cursor, Claude Code, Windsurf, Claude Desktop, IBM Bob, 
+Google Antigravity, Cline, Codex, Kiro**, AND all other
+MCP-compatible clients, which these days is all of them.
 See [MCP Server](#mcp-server-for-external-ai-tools) for setup.
+
+Prefer to chat with Claude Code, Codex, Gemini CLI or another ACP agent inside VS Code? See [Agent Chat (ACP)](#agent-chat-acp) (experimental).
 
 ---
 
@@ -80,6 +86,7 @@ Before proceeding, ensure you meet the [Prerequisites](prerequisite.md).
 **Tips:**
 
 - Passwords are stored in the OS credential manager, not in settings files.
+- If a connection using a self-signed certificate fails, see [Self-Signed Certificates in VS Code](connection-manager.md#self-signed-certificates-in-vs-code).
 - If a colleague already has connections configured, ask them to export via **Import/Export** and send you the JSON. User IDs and passwords are excluded from exports. You can then import and update your credentials in bulk using **Bulk Operations**.
 - For SAP BTP systems, use **Cloud Support** to create a connection from a BTP Service Key or Endpoint.
 
@@ -156,6 +163,42 @@ The Connection Manager is a visual interface for adding, editing, and organizing
 | **SAP GUI** | Server, system number, router string, message server, GUI type (Desktop / Embedded WebGUI / Browser) |
 | **OAuth** | Client ID, secret, login URL |
 | **Advanced** | ATC approver, ATC check variant, max debug threads, diff formatter |
+| **Classification** | Landscape, client type (both optional free text) |
+
+Kerberos/SPNEGO uses upstream native prebuilds bundled in the extension. Supported targets are
+Windows x64, macOS x64 and arm64, and Linux glibc 2.28 or later on x64, arm64, and s390x.
+Kerberos/SPNEGO is not supported in native Windows ARM64 VS Code, on Linux musl/Alpine, or on
+other targets without a prebuild. This does not block extension activation or other login methods.
+On Windows on Arm, x64 VS Code under emulation uses the Windows x64 prebuild. Linux and macOS
+prebuilds require compatible system GSSAPI libraries and valid OS Kerberos credentials.
+
+## Classifying Systems (Landscape and Client Type)
+
+Two optional free-text fields describe what a system is for:
+
+- **Landscape** — the landscape the system belongs to, e.g. `S4 Finance`. Systems that share a landscape value belong together.
+- **Client Type** — the role of the system or client, e.g. `Configuration`, `Development`, `Unit Test`, `QA`, `Pre-Prod`, `Production`.
+
+The values are stored with the connection in `abapfs.remote`, and are also available as columns in the connection list:
+
+```json
+"abapfs.remote": {
+  "dev100": { "landscape": "S4 Finance", "clientType": "Development" },
+  "ut200": { "landscape": "S4 Finance", "clientType": "Unit Test" }
+}
+```
+
+The *Get Configured SAP Systems* tool reports these values for a connection, so AI assistants can read them. The tool does not explain what they mean, and ABAP FS does not act on them itself. If you want an assistant to use them (for example, to create unit tests only in the `Unit Test` client), say so in your own skill or instructions file.
+
+## Self-Signed Certificates in VS Code
+
+If a connection fails after enabling **Allow self-signed certificates**, try setting VS Code's `http.proxySupport` setting to `fallback`:
+
+```json
+"http.proxySupport": "fallback"
+```
+
+Open **Preferences: Open User Settings (JSON)** from the Command Palette to add the setting. In some recent VS Code versions, the built-in HTTPS handling can ignore the certificate option used by ABAP FS. This workaround was reported to resolve that behavior. It may affect proxy handling, so restore the previous value if you rely on VS Code's proxy configuration and it causes problems.
 
 ## Import / Export
 
@@ -234,6 +277,7 @@ Open VS Code Settings (`Ctrl+,`) and search for `abapfs.mcpServer`:
 | ---------------------------- | --------------------------------------------------------------------------- |
 | `abapfs.mcpServer.port`      | Default `4847` — change if there's a port conflict                          |
 | `abapfs.mcpServer.apiKey`    | Optional. Recommended on shared machines to prevent unauthorized SAP access |
+| `abapfs.mcpServer.exposeEditTool` | Default `true`. Turn off to give MCP clients read-only tools, without `replace_string_in_abap_object` |
 
 Or add directly to your `settings.json`:
 
@@ -307,10 +351,23 @@ All 40 ABAP FS tools are exposed, including:
 | `abapfs_run_unit_tests`            | Execute ABAP unit tests            |
 | `abapfs_run_atc_analysis`          | Run ATC code checks                |
 | `abapfs_run_sql_query`        | Run SQL queries against SAP tables |
+| `abapfs_workbook_cell_settings` | Read or set SAP Data Workbook cell names, systems and row limits |
 | `abapfs_manage_transports` | Read transport data                |
-| `abapfs_activate_object`             | Activate ABAP objects              |
+| `abapfs_activate_object`             | List and batch-activate inactive ABAP objects |
 | `replace_string_in_abap_object` | Edit ABAP source code (find & replace) |
 | `get_abap_diagnostics`      | Get syntax errors/warnings for a file  |
+
+## Skills
+
+The server also offers the ABAP FS [AI skills](#ai-skills) through the MCP Skills extension, so AI tools that support it can load the same ABAP know-how Copilot uses. Skills are served next to the tools, and clients without skills support simply ignore them.
+
+Shared: Clean ABAP, ABAP Code Review Helper, Code Writing Process, Performance (ECC and HANA), SAP Research, System Personality Report, SAP Customizing, SAP Data Workbook, ADT API Discovery and SAP Background Jobs. A skill comes with every file in its folder, so any reference documents or scripts next to its `SKILL.md` are available too.
+
+Skills you switch off with **ABAP FS: Configure ABAP FS Skills** are hidden from MCP clients as well. The change applies immediately, and connected clients are told the list changed.
+
+## Protocol versions
+
+The server supports clients that start with `initialize` (protocol 2024-11-05 to 2025-11-25) and newer clients that start with `server/discover` (protocol 2026-07-28), on the same URL. Both work over HTTP and over the [stdio bridge](agent-chat/mcp.md#over-stdio-bridge).
 
 ## Write Support
 
@@ -318,10 +375,16 @@ MCP clients can now edit ABAP source code directly. The workflow:
 
 1. **Get the file URI** — call `abapfs_get_workspace_uri` with object name/type/connection
 2. **Read current code** — call `abapfs_get_object_source` or `abapfs_search_object_source`
-3. **Edit** — call `replace_string_in_abap_object` with the URI, old text, and new text
-4. **Verify** — call `get_abap_diagnostics` with the same URI to check for syntax errors
+3. **Check transport** — call `abapfs_get_object_transport_status` for the exact object. Never
+   invent a request or description; use only a user-supplied or explicitly approved existing/new
+   choice.
+4. **Edit** — call `replace_string_in_abap_object` with the URI, old text, new text, and optional
+   approved `transportChoice`. The tool saves through the normal provider and verifies the
+   resulting inactive SAP source.
+5. **Verify** — read `version: "inactive"` when inspecting pending source, then call
+   `get_abap_diagnostics` with the same URI to check for syntax errors.
 
-Edits are immediately synced to SAP (ABAP FS handles locking, saving, and unlocking automatically). There is no keep/undo UI — changes are applied directly.
+Edits are immediately synced to SAP (ABAP FS handles locking, saving, and unlocking automatically). The same tool is available to Copilot in VS Code. Enable `abapfs.editReview.enabled` to get a per-file Keep/Undo review in VS Code: the edited object opens with its changes highlighted, **Keep** acknowledges them and **Undo** writes the source from before the edits back to SAP. Leave it off when you drive ABAP FS from a client outside VS Code and don't watch the editor.
 
 > **Restrict what MCP clients can change:** Enable the [Write Policy](#write-policy-object-level-restrictions) to limit edits, object creation, deletion, activation and text element changes to specific connections, packages, object names or types. Requests from MCP clients that violate the policy are always blocked — they never get the "Allow once" confirmation.
 
@@ -354,6 +417,548 @@ Edits are immediately synced to SAP (ABAP FS handles locking, saving, and unlock
 - Check that `Authorization: Bearer <key>` is configured in your MCP client
 - Confirm the key in the client exactly matches `abapfs.mcpServer.apiKey` in VS Code settings
 
+# Agent Chat (ACP)
+
+> ⚠️ **EXPERIMENTAL FEATURE** - On by default; turn it off with `abapfs.acp.enabled`. Please report any issues.
+
+**Agent Chat** lets you use external coding agents such as Claude Code, Codex, Gemini CLI or GitHub Copilot's CLI agent from a chat panel inside VS Code, working on your SAP systems through ABAP FS.
+
+It uses the [Agent Client Protocol (ACP)](https://agentclientprotocol.com), an open standard for connecting editors to coding agents. ABAP FS is the ACP _client_: it starts the agent as a local process, shows its conversation, answers its file and terminal requests, and hands it the ABAP FS tools.
+
+**Use this if** you prefer another agent over GitHub Copilot, but want to work inside VS Code with live SAP access, instead of switching to a separate terminal or app.
+
+**Don't need this if** you only use GitHub Copilot Chat. All ABAP FS tools are already available there natively.
+
+## Pages in this guide
+
+| Page | What it covers |
+| ---- | -------------- |
+| [Setup](#agent-chat-setup) | Enable the feature, add an agent, connect |
+| [Using Agent Chat](#using-agent-chat) | The panel, context, history, modes, permissions, edit review |
+| [Settings Reference](#agent-chat-settings-reference) | Every `abapfs.acp.*` setting and related settings |
+| [ABAP FS Tools for Agents (MCP)](#abap-fs-tools-for-agents-mcp) | How agents get the ABAP FS tools, HTTP vs stdio, manual setup |
+| [Troubleshooting](#agent-chat-troubleshooting) | What to check when something doesn't work |
+
+## How it works
+
+```text
+┌──────────────── VS Code ────────────────┐
+│                                         │        stdin/stdout (ACP)       ┌──────────────┐
+│  Agent Chat panel ◄──► ABAP FS ACP client ◄──────────────────────────────► │ Agent process│
+│                          │      │       │                                 │ (Claude Code,│
+│                          │      │       │      MCP (HTTP or stdio bridge) │  Codex, ...) │
+│                          │   ABAP FS MCP server ◄─────────────────────────┤              │
+│                          │      │       │                                 └──────┬───────┘
+│                    ABAP FS file system  │                                        │
+│                    + 40 SAP tools       │                                        ▼
+│                          │              │                                  Agent's own AI
+└──────────────────────────┼──────────────┘                                  provider
+                           ▼
+                       SAP system
+```
+
+1. **The agent runs locally.** When you connect, ABAP FS starts the agent's command (for example `npx -y @agentclientprotocol/claude-agent-acp@latest`) as a child process and talks ACP to it over stdin/stdout. Closing the panel's connection or VS Code stops the process.
+2. **Your prompt goes to the agent.** The agent sends it to its own AI provider with its own login or API key. ABAP FS does not see or choose the model; it only shows what the agent reports.
+3. **The agent reads files through ABAP FS.** ABAP FS announces that it can read and write files and run terminals. When the agent reads a file, the request comes back to VS Code, so it gets the live SAP source, including unsaved changes in open editors.
+4. **The agent uses the ABAP FS tools.** With [`abapfs.acp.provideMcpServer`](#abap-fs-tools-for-agents-mcp) on, ABAP FS gives the agent its MCP server for each session, with the same tools Copilot has: search objects, read source, edit, activate, run unit tests, query tables, and more.
+5. **Edits go to SAP.** ABAP source edits are saved to SAP immediately as inactive versions, with locking and transport handling done by ABAP FS. Turn on [edit review](using.md#reviewing-edits-keep--undo) to see and undo them.
+
+## How SAP objects appear to the agent
+
+Agents only understand local file paths. ABAP FS maps every `adt://<system>/<path>` resource to a path under a private folder of the extension (`.../acp-workspace/adt/<system>/<path>`). Requests for those paths are routed to the ABAP FS file system; **nothing is stored on your disk**.
+
+With its first prompt, the agent gets a short note explaining this, listing the connected systems and their folders, and telling it to use the ABAP FS tools to find and edit objects.
+
+Because the folders are virtual:
+
+- The agent's shell commands, `grep`, `glob` and "does this file exist" checks do not see SAP objects.
+- Agents' built-in edit tools often check the local disk before editing, and then fail with "file does not exist". The `replace_string_in_abap_object` tool works for every agent, so ABAP edits should go through it. See [ABAP FS Tools for Agents](#abap-fs-tools-for-agents-mcp).
+- Local files in your workspace work normally.
+
+## Limitations
+
+- **VS Code must stay open.** The agent, the MCP server and the SAP connection all live in VS Code.
+- **One active conversation at a time** in the panel. You can switch between past conversations from history.
+- **Agent features vary.** History, modes, model selection, slash commands and images only appear when the agent supports them.
+- **Edits are not in Copilot's "changed files" list.** Use [edit review](using.md#reviewing-edits-keep--undo) instead.
+
+# Agent Chat Setup
+
+> **Prerequisites:** Complete the [Installation Steps](#installation-steps) first and connect to at least one SAP system (`ABAP FS: Connect to an ABAP system`).
+
+## 1. Open Agent Chat
+
+Agent Chat is on by default (`abapfs.acp.enabled`). The **ABAP FS - Agent Chat** view appears in the secondary side bar (the right-hand side, next to Copilot Chat) and opens automatically.
+
+To turn it off, open Settings (`Ctrl+,`), search for `abapfs.acp.enabled` and untick it, or add to `settings.json`:
+
+```json
+{
+  "abapfs.acp.enabled": false
+}
+```
+
+Turning it off stops all agents and hides the panel. Tick it again to bring the panel back.
+
+## 2. Turn on the ABAP FS tools for agents (recommended)
+
+```json
+{
+  "abapfs.acp.provideMcpServer": true
+}
+```
+
+With this on, every agent session gets the ABAP FS tools, and ABAP FS starts its MCP server when needed. Without it, the agent can only read files and can't search, edit, activate or test ABAP objects, unless you add the MCP server in the agent's own configuration.
+
+> If GitHub Copilot is installed, the first start of the MCP server asks whether you still need it. Choose to start it: Agent Chat needs it.
+
+Details and alternatives: [ABAP FS Tools for Agents (MCP)](#abap-fs-tools-for-agents-mcp).
+
+## 3. Add an agent
+
+Click **Connect** in the panel, or run **ABAP FS Agents: Add Agent** from the panel's `...` menu or the Command Palette. A list of built-in agents opens:
+
+| Agent | Command that is run |
+| ----- | ------------------- |
+| Claude Code | `npx -y @agentclientprotocol/claude-agent-acp@latest` |
+| GitHub Copilot | `npx -y @github/copilot-language-server@latest --acp` |
+| Codex CLI | `npx -y @zed-industries/codex-acp@latest` |
+| Gemini CLI | `npx -y @google/gemini-cli@latest --experimental-acp` |
+| Qwen Code | `npx -y @qwen-code/qwen-code@latest --acp --experimental-skills` |
+| Auggie CLI | `npx -y @augmentcode/auggie@latest --acp` |
+| Qoder CLI | `npx -y @qoder-ai/qodercli@latest --acp` |
+| OpenCode | `npx -y opencode-ai@latest acp` |
+
+Pick one and it is saved to your user settings. Agents you already added are not listed again.
+
+**Built-in agents need:**
+
+- **Node.js with `npx` on your `PATH`.** The first connect downloads the agent from npm, so it takes a while. Later connects use npm's cache, but `@latest` checks for a newer version each time.
+- **Access to the npm registry.** Behind a corporate proxy, npm must be configured for it (`npm config get registry`, `npm config get proxy`).
+- **The agent's own login.** For example, Claude Code needs a Claude login or `ANTHROPIC_API_KEY`, and Codex needs an OpenAI login or API key. Follow the agent's own documentation. ABAP FS does not handle these credentials.
+
+### Custom agents
+
+Choose **Custom agent...** in the list to enter:
+
+1. A display name, for example `My Agent`.
+2. The command line that starts it in ACP mode, for example `my-agent --acp`. Quotes are honoured for arguments with spaces.
+3. Optional environment variables as `NAME=value`, separated by `;`.
+
+Any agent that speaks ACP over stdio works. The [ACP website](https://agentclientprotocol.com) lists known agents and adapters.
+
+### Editing agents in settings.json
+
+Agents are stored in `abapfs.acp.agents`, keyed by display name:
+
+```json
+{
+  "abapfs.acp.agents": {
+    "Claude Code": {
+      "command": "npx",
+      "args": ["-y", "@agentclientprotocol/claude-agent-acp@latest"],
+      "env": {}
+    },
+    "My Agent": {
+      "command": "my-agent",
+      "args": ["--acp"],
+      "env": { "MY_AGENT_LOG_LEVEL": "debug" }
+    }
+  }
+}
+```
+
+When the value is empty, autocomplete in `settings.json` offers each built-in agent as a snippet. **ABAP FS Agents: Manage Agents (Settings)** opens the setting, and **Remove Agent** deletes one.
+
+> To pin a version instead of `@latest`, edit the entry, for example `@agentclientprotocol/claude-agent-acp@1.2.3`. If the agent is installed globally, you can use its command directly instead of `npx`.
+
+## 4. Connect
+
+Click **Connect** (plug icon) in the panel. With a single agent configured, it connects straight away; with several, you pick one. A notification shows progress while the agent starts.
+
+Once connected, the panel shows the agent's name, and its modes and models if it has any. Type a prompt and press `Enter`.
+
+## 5. Check that the tools arrived
+
+Ask the agent:
+
+> _List the ABAP FS tools you have._
+
+or something SAP-specific:
+
+> _Search for classes starting with ZCL_DEMO._
+
+If the agent says it has no `abapfs_*` tools, see [Agent doesn't see ABAP FS tools](troubleshooting.md#agent-doesnt-see-abap-fs-tools).
+
+## Optional: review edits
+
+To see and undo the agent's ABAP edits in VS Code:
+
+```json
+{
+  "abapfs.editReview.enabled": true
+}
+```
+
+See [Reviewing edits](using.md#reviewing-edits-keep--undo).
+
+# Using Agent Chat
+
+## The panel
+
+| Element | What it does |
+| ------- | ------------ |
+| **Prompt box** | Type your request; `Enter` sends it. Typing `/` shows the slash commands the agent offers, if any. |
+| **Add Context...** (paperclip) | Attach files to the next prompt |
+| **Mode picker** | Switch the agent's mode (for example plan / code), when the agent has modes |
+| **Model picker** | Switch the agent's model, when the agent lets the client choose |
+| **Send / Stop** | Send the prompt, or stop the running turn |
+| **Title bar: New Chat** (`+`) | Start a fresh conversation with the same agent |
+| **Title bar: Show Chats...** (history) | Reopen a previous conversation (only while connected) |
+| **Title bar: Attach File / Cancel Turn / Disconnect** | Same as the commands of the same name |
+| **Title bar `...` menu** | Connect, Add / Remove / Manage Agents, Restart, Show Log, Show Protocol Traffic |
+
+All commands are also in the Command Palette under **ABAP FS Agents**.
+
+The agent's replies stream in as they arrive. Tool calls, plans and sub-agent activity are shown inline. Some agents also show extra session options, such as on/off switches.
+
+## Giving the agent context
+
+- **Current file:** the file in the active editor shows as a faded chip above the prompt. Click it to attach it.
+- **Selection:** when you select lines in an editor, the selection is attached to your next prompt automatically, like in Copilot Chat. The chip shows the file and line range, for example `ZCL_DEMO.clas.abap:12-30`. Click `x` to drop it. After you send, it is detached, so the next prompt doesn't carry it again unless you select something new.
+- **Files:** use **Add Context...** or **Attach File** to add up to 10 files. Small files are sent inline when the agent supports it, otherwise as a reference to read.
+- **Sent attachments:** attachments leave the composer when you send and appear as chips above your sent prompt. Both before sending (in the composer) and in sent prompts, hover over or keyboard-focus an image or supported text-file chip to preview it; click its name to open it in an editor tab. The composer's separate remove button only removes the attachment. Attached raster images up to 5 MB load a preview asynchronously; unreadable or larger files remain openable without a preview. Text/code/Markdown previews show plain text (up to 80 lines / 4,000 characters, for files up to 256 KB), preferring unsaved editor content when available. File chips reopen the **original file**, including virtual ABAP sources, even after its editor is closed—not a temporary copy. Hover previews are snapshots, whereas clicking opens the current file contents. Supported pasted images open from an extension-created temporary copy, cleaned up when the chat provider is disposed. Pasted non-image chips currently show the name only. If sending fails, attachments are restored for retry without replacing newly queued attachments (up to the ten-file limit).
+
+Attachment chips and previews are saved locally with the prompt's display text so they can be restored when you reopen a conversation.
+
+Attached SAP objects are passed as paths the agent can read through ABAP FS. You can also just name the object, for example "explain ZCL_DEMO's method GET_DATA", and the agent will find it with the ABAP FS tools.
+
+## Conversation history
+
+**Show Chats...** lists the agent's previous conversations, newest first, with a readable label (your first prompt) instead of an ID. Choose one to reopen it:
+
+- If the agent can **load** sessions, the conversation is replayed into the panel.
+- If it can only **resume**, the agent continues with its context, but earlier messages may not be shown again.
+- If it supports neither, the history button shows nothing to reopen.
+
+History is only offered while an agent is connected, and only for that agent. Conversations without any prompt are hidden.
+
+**New Chat** starts a new conversation with the connected agent. The old one stays in history.
+
+When replaying a conversation, Agent Chat uses locally saved prompt text and attachment chips, including image and text-file previews. Expanded file contents sent internally to the agent stay out of the displayed prompt. If no local display snapshot is available, the prompt is displayed as supplied by the agent.
+
+Prompt display snapshots are stored in the extension's workspace storage (or extension storage when no workspace is open). They are not synced through VS Code settings.
+
+The `[ABAP FS context]` workspace guidance is added to the first prompt of a new conversation only. Reopening history through **load** or **resume**, including after reloading VS Code and reconnecting, does not add that guidance again.
+
+### Shared VS Code chat preferences
+
+Agent Chat reuses VS Code settings rather than adding separate appearance settings:
+
+- `chat.fontSize` and `chat.fontFamily` control transcript text; code keeps the editor font.
+- Where available, `chat.persistentProgress` and `chat.persistentProgressVerbosity` control the corresponding reasoning/tool expansion behavior: **verbose** keeps details expanded; **compact** and **conversation** collapse completed groups. ACP keeps its own layout; it does not reproduce the native progress renderer.
+- With persistent progress off (or on older VS Code versions), `chat.agent.thinkingStyle` controls collapsed, preview, or fixed-height streaming reasoning, and `chat.agent.thinking.collapsedTools` controls tool-group collapsing. ACP uses collapsed groups for both `withThinking` and `always`.
+- `chat.tools.autoExpandFailures` keeps failed tool details and their group expanded.
+- `workbench.reduceMotion` controls chat and mascot motion (`auto` follows the OS).
+
+Changes apply without reloading. Enter sends; Shift+Enter inserts a newline. Scrolling follows new content only while you are at the bottom. There are no separate ACP settings for these behaviors.
+
+`chat.notifyWindowOnResponseReceived` also applies to successful ACP response completion:
+
+- `windowNotFocused` (default): notify when **VS Code is unfocused or Agent Chat is hidden**. Editing a file while chat remains visible does not notify.
+- `always`: notify for every completed response.
+- `off`: do not notify.
+
+Completion notifications use the normal ABAP FS message path: a VS Code information notification, also mirrored to an OS notification when `abapfs.nativeNotifications` is enabled and VS Code is unfocused. Native mirroring is unavailable on remote extension hosts and subject to OS permissions. Cancelled/failed turns and history replay do not trigger notifications. Notifications contain a generic completion message, not response content.
+
+## Permissions
+
+Agents ask before running tools that change things, for example a shell command. A picker appears with the agent's options, such as _Allow once_, _Always allow_ and _Reject_. Pressing `Esc` cancels the request.
+
+To approve everything without asking, set `abapfs.acp.autoApprovePermissions` to `allowAll`. Only do this when you trust the agent with your SAP access and your machine.
+
+## Terminal commands
+
+ABAP FS lets agents run shell commands. They run in the agent's working directory (see [`abapfs.acp.defaultWorkingDirectory`](#agent-chat-settings-reference)), and their output is returned to the agent. SAP folders are virtual, so shell commands can't see them.
+
+## Editing ABAP code
+
+Ask for the change in plain words, for example:
+
+> _In ZCL_DEMO, make GET_DATA return an empty table when the key is initial. Then check syntax and activate._
+
+A typical agent flow with the ABAP FS tools is:
+
+1. Locate the object (`abapfs_search_objects`, `abapfs_get_workspace_uri`).
+2. Read the source (`abapfs_get_object_source`).
+3. Edit with `replace_string_in_abap_object`. This saves an **inactive** version to SAP. ABAP FS handles the lock, and the transport request is the one you approve, either an existing one or a new one.
+4. Check syntax (`get_abap_diagnostics`) and activate (`abapfs_activate_object`).
+
+> Agents' own "edit file" tools often fail on SAP objects with "file does not exist", because they check the local disk first. If that happens, tell the agent to use `replace_string_in_abap_object`.
+
+### Reviewing edits (Keep / Undo)
+
+With `abapfs.editReview.enabled` on, these ABAP edits can be reviewed in VS Code: every edit made through `replace_string_in_abap_object` (by Agent Chat, Copilot or any MCP client), and every edit an Agent Chat agent makes with its own file edit tools.
+
+- The edited object opens, with added and changed lines highlighted.
+- A **Keep | Undo | Show Changes** line appears above the first change, and the same actions are in the editor title bar.
+- **Keep** accepts the edits and removes the highlights.
+- **Undo** writes the source from before the agent's first pending edit back to SAP, as an inactive version. If you changed the file yourself since then, you are asked first.
+- **Show Changes** opens a diff between the original and the current source.
+
+Review is per file. Several edits to the same object are combined into one review, and edits to different objects are tracked separately, even when the agent makes them in parallel.
+
+Edits are in SAP as soon as they are made. Review only decides whether you keep them; it doesn't hold them back.
+
+## Switching agents and restarting
+
+- **Connect** while another agent is connected asks whether to switch. Switching disconnects the current agent and clears the panel.
+- **Restart** stops and restarts the current agent, for example after changing its settings or logging in again.
+- **Disconnect** stops the agent process. The conversation stays in that agent's history.
+
+# Agent Chat Settings Reference
+
+All settings are in VS Code Settings (`Ctrl+,`). Search for `abapfs.acp`.
+
+## Agent Chat settings
+
+| Setting | Default | What it does |
+| ------- | ------- | ------------ |
+| `abapfs.acp.enabled` | `true` | Turns Agent Chat on. When off, the panel is hidden and no agent runs. Turning it off stops running agents. |
+| `abapfs.acp.agents` | `{}` | The agents you can connect to, keyed by display name. Each entry has `command` (required), `args` and `env`. **Add Agent** fills this in for you. See [Setup](setup.md#editing-agents-in-settingsjson). |
+| `abapfs.acp.provideMcpServer` | `false` | Hands the ABAP FS MCP server, and with it all ABAP FS tools, to every agent session, starting the server when needed. See [ABAP FS Tools for Agents](#abap-fs-tools-for-agents-mcp). |
+| `abapfs.acp.autoApprovePermissions` | `ask` | `ask`: every permission request from the agent shows a picker. `allowAll`: allows everything automatically. |
+| `abapfs.acp.defaultWorkingDirectory` | `""` | Local folder the agent process starts in, also used for its terminal commands. When empty, it's the first local (non-SAP) workspace folder, or a private ABAP FS folder if the workspace only has SAP systems. Other local workspace folders are offered as additional directories when the agent supports ACP multi-root sessions. SAP folders remain virtual and are provided through the ABAP FS context and tools. |
+| `abapfs.acp.logTraffic` | `false` | Logs every ACP message to the **ABAP FS Agents Traffic** output channel. Useful for troubleshooting; it includes prompts and file contents. |
+
+## Related settings
+
+| Setting | Default | What it does for Agent Chat |
+| ------- | ------- | --------------------------- |
+| `abapfs.editReview.enabled` | `false` | Keep / Undo review in VS Code for ABAP edits made through `replace_string_in_abap_object` or by the agent's own file edit tools. See [Reviewing edits](using.md#reviewing-edits-keep--undo). |
+| `abapfs.mcpServer.port` | `4847` | Port of the ABAP FS MCP server that agents use. |
+| `abapfs.mcpServer.apiKey` | `""` | Optional key for the MCP server. With `provideMcpServer` on, ABAP FS passes it to the agent automatically. |
+| `abapfs.mcpServer.exposeEditTool` | `true` | Offers the `replace_string_in_abap_object` edit tool to agents and MCP clients. Turn off for read-only ABAP FS tools; agents can still edit with their own file tools. Applies to new sessions. |
+| `abapfs.mcpServer.autoStart` | `false` | Starts the MCP server when VS Code starts. It's not needed for Agent Chat with `provideMcpServer` on, because the server is started when an agent connects. |
+
+## Where settings are stored
+
+- Agents added with **Add Agent** go to your **user** settings, unless `abapfs.acp.agents` is already set in the workspace; then they go to the workspace.
+- `abapfs.acp.agents` replaces as a whole: an entry in workspace settings hides all agents from user settings. Keep your agents in one place.
+- Conversation labels for history are stored per workspace.
+
+## Example
+
+```json
+{
+  "abapfs.acp.enabled": true,
+  "abapfs.acp.provideMcpServer": true,
+  "abapfs.editReview.enabled": true,
+  "abapfs.acp.autoApprovePermissions": "ask",
+  "abapfs.acp.agents": {
+    "Claude Code": {
+      "command": "npx",
+      "args": ["-y", "@agentclientprotocol/claude-agent-acp@latest"],
+      "env": {}
+    }
+  }
+}
+```
+
+# ABAP FS Tools for Agents (MCP)
+
+Agents get the ABAP FS tools (search, read, edit, activate, unit tests, ATC, SQL, transports, debugging and more) through the ABAP FS [MCP server](#mcp-server-for-external-ai-tools). There are two ways to set this up:
+
+| | Automatic: `abapfs.acp.provideMcpServer` | Manual: in the agent's own config |
+| --- | --- | --- |
+| Setup | One setting in VS Code | Edit the agent's MCP config file |
+| Works for | Agents that accept MCP servers from the client (most do) | Every MCP-capable agent |
+| Tools available | Only in Agent Chat sessions | Also when you use the agent outside VS Code (VS Code must still be open) |
+| Server start | Started automatically when an agent connects | Start it yourself, or set `abapfs.mcpServer.autoStart` |
+
+Use **one** of them per agent. With both, the agent sees every tool twice.
+
+## Automatic: provideMcpServer
+
+```json
+{
+  "abapfs.acp.provideMcpServer": true
+}
+```
+
+When a session is created, loaded or resumed, ABAP FS:
+
+1. Starts the MCP server on `abapfs.mcpServer.port` (default `4847`) if it isn't running.
+2. Adds a server named `abap-fs` to the session's `mcpServers`, using one of two transports:
+
+### Over HTTP
+
+If the agent says during the ACP handshake that it accepts HTTP MCP servers (`mcpCapabilities.http`), it gets the URL directly:
+
+```text
+http://localhost:4847/mcp
+```
+
+With `abapfs.mcpServer.apiKey` set, the matching `Authorization: Bearer <key>` header is sent along.
+
+### Over stdio (bridge)
+
+ACP only guarantees stdio MCP servers, so agents that don't announce HTTP support get a small **stdio bridge** instead. It's bundled with ABAP FS and runs on VS Code's own Node.js runtime, so nothing extra needs to be installed. The agent starts it like any local MCP server; the bridge relays every message to the HTTP server and passes on the API key if one is set.
+
+The **ABAP FS Agents** output channel shows which transport was used:
+
+- `Passing ABAP FS MCP server to agent over HTTP: ...`
+- `Agent did not advertise mcpCapabilities.http over ACP; passing ABAP FS MCP through the stdio bridge to ...`
+
+## Manual: add ABAP FS to the agent's config
+
+Use this when the agent ignores MCP servers sent by the client (some do), or when you also want the tools outside Agent Chat. Turn `abapfs.acp.provideMcpServer` **off** for that agent's sessions to avoid duplicate tools.
+
+**1. Start the MCP server:** run **ABAP FS: Start MCP Server**. This also turns on `abapfs.mcpServer.autoStart` for this workspace. The notification shows the URL; the default is `http://localhost:4847/mcp`.
+
+**2. Add it to the agent.** Check your agent's documentation for the exact format. Common examples:
+
+**Claude Code:**
+
+```bash
+claude mcp add --transport http abap-fs http://localhost:4847/mcp
+```
+
+With an API key:
+
+```bash
+claude mcp add --transport http abap-fs http://localhost:4847/mcp --header "Authorization: Bearer your-secret-key"
+```
+
+**Gemini CLI**, in `~/.gemini/settings.json`:
+
+```json
+{
+  "mcpServers": {
+    "abap-fs": {
+      "httpUrl": "http://localhost:4847/mcp"
+    }
+  }
+}
+```
+
+**Agents that take a URL**, for example in an `mcpServers` / `mcp.json` file:
+
+```json
+{
+  "mcpServers": {
+    "abap-fs": {
+      "url": "http://localhost:4847/mcp",
+      "headers": { "Authorization": "Bearer your-secret-key" }
+    }
+  }
+}
+```
+
+Leave out `headers` when no API key is set.
+
+**Agents that only support stdio MCP servers:** run the bundled bridge with Node.js. For example, in Codex's `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.abap-fs]
+command = "node"
+args = ["<extension folder>/client/dist/mcpStdioBridge.js", "http://localhost:4847/mcp"]
+env = { ABAPFS_MCP_TOKEN = "your-secret-key" }
+```
+
+- `<extension folder>` is the installed ABAP FS extension, for example `~/.vscode/extensions/murbani.vscode-abap-remote-fs-<version>`. The folder name changes with every extension update, so update the path after updating ABAP FS.
+- `ABAPFS_MCP_TOKEN` is only needed when `abapfs.mcpServer.apiKey` is set.
+- Any Node.js 18 or later works.
+
+**3. Restart the agent** in Agent Chat (**Restart** in the panel's `...` menu) so it reads its new config.
+
+## Which tools are there
+
+The same tools GitHub Copilot gets in VS Code. See [MCP Server - Available Tools](../mcp-server.md#available-tools). The most important ones for agents:
+
+| Tool | Use |
+| ---- | --- |
+| `abapfs_search_objects` | Find objects by name pattern |
+| `abapfs_get_workspace_uri` | Get the `adt://` URI of an object for editing |
+| `abapfs_get_object_source` | Read source code |
+| `replace_string_in_abap_object` | Edit ABAP source (find and replace), saved as inactive |
+| `get_abap_diagnostics` | Syntax check after an edit |
+| `abapfs_activate_object` | Activate edited objects |
+| `abapfs_run_unit_tests` | Run ABAP unit tests |
+
+Tools need a connected SAP system, so connect before you start the agent.
+
+# Agent Chat Troubleshooting
+
+Start with the logs. Both are in the panel's `...` menu:
+
+- **Show Log** (**ABAP FS Agents** output channel): agent start, connection, file requests and MCP hand-over, plus the agent's own error output.
+- **Show Protocol Traffic** (**ABAP FS Agents Traffic**): every ACP message, after you turn on `abapfs.acp.logTraffic`. It contains prompts and file contents, so be careful when sharing it.
+
+## The panel doesn't appear
+
+- Check that `abapfs.acp.enabled` is on. It's on by default, so look for a user or workspace setting that turned it off.
+- Look in the secondary side bar (right side). If it's closed, use **View → Appearance → Secondary Side Bar**, or run **ABAP FS Agents: Open Chat**.
+
+## Agent fails to connect
+
+**"Failed to connect" right away, or the agent exits immediately**
+
+- Run the agent's command in a terminal, for example `npx -y @agentclientprotocol/claude-agent-acp@latest`. A working ACP agent starts and then waits silently for input; stop it with `Ctrl+C`. Any error you see there is the real problem.
+- `npx` not found: install Node.js, then restart VS Code so it picks up the new `PATH`.
+- Network or registry errors from npm: configure npm for your proxy or internal registry, or install the agent globally and use its command instead of `npx`.
+
+**Connecting takes very long the first time**
+
+The first start of a built-in agent downloads it from npm. Later starts are faster.
+
+**The agent connects but every prompt fails with an authentication error**
+
+The agent isn't logged in to its AI provider. Log in the way that agent expects, for example by running the agent's CLI once in a terminal, or set its API key in the agent's `env` in `abapfs.acp.agents`. Then use **Restart**.
+
+**It worked before, now it doesn't**
+
+With `@latest`, a new agent version may have changed its command-line flags. Check the agent's release notes, or pin a known-good version in `abapfs.acp.agents`.
+
+## Agent doesn't see ABAP FS tools
+
+1. **Is `abapfs.acp.provideMcpServer` on?** It's off by default. Turn it on, then start a **New Chat**: the tools are passed when a session is created.
+2. **Did the MCP server start?** Show Log should contain `Passing ABAP FS MCP server to agent over HTTP` or `... through the stdio bridge`. If it says `ABAP FS MCP server is not running; continuing without it`, run **ABAP FS: Start MCP Server** and look at the **ABAP FS** output channel. The usual cause is that port `4847` is already in use; change `abapfs.mcpServer.port`.
+3. **Is a SAP system connected?** Connect with `ABAP FS: Connect to an ABAP system` before starting the agent.
+4. **Does the agent ignore client-provided MCP servers?** Some agents accept the `mcpServers` list from the client and then don't use it. If the log shows the server was passed but the agent still has no `abapfs_*` tools, add ABAP FS to the agent's own MCP config instead, and turn `provideMcpServer` off. See [Manual setup](mcp.md#manual-add-abap-fs-to-the-agents-config).
+5. **Stdio bridge errors:** the agent starts the bridge itself, so its messages, which start with `abap-fs mcp bridge:`, end up wherever that agent logs its MCP servers. `401` means the API key doesn't match `abapfs.mcpServer.apiKey`, and `ECONNREFUSED` means the MCP server isn't running.
+
+## The agent sees every tool twice
+
+ABAP FS is configured both through `provideMcpServer` and in the agent's own MCP config. Remove one of them.
+
+## Edits fail with "file does not exist"
+
+The agent used its built-in edit tool, which checks the local disk. SAP objects only exist virtually, so that check fails. Tell the agent to use `replace_string_in_abap_object`, or add that to your agent's instructions file (for example `CLAUDE.md` or `AGENTS.md` in the working directory).
+
+## Shell commands, grep or glob find no SAP objects
+
+Expected: SAP systems are not on disk. Ask the agent to use `abapfs_search_objects` and `abapfs_search_object_source` instead.
+
+## Edits don't show Keep / Undo
+
+- Check that `abapfs.editReview.enabled` is on.
+- Only ABAP objects are tracked, not local files.
+- Edits are tracked when they go through `replace_string_in_abap_object` or the agent's own file tools in Agent Chat. Edits an external MCP client makes with its own tools outside ABAP FS can't be seen.
+
+## History is empty or a chat can't be reopened
+
+- History is shown only while an agent is connected, and only that agent's conversations.
+- The agent has to support listing sessions. Reopening needs load or resume support. Some agents keep history only for the same working directory, so keep `abapfs.acp.defaultWorkingDirectory` stable.
+
+## Permission prompts keep appearing
+
+Choose the agent's _Always allow_ option where it offers one, or set `abapfs.acp.autoApprovePermissions` to `allowAll`. That approves everything, including shell commands.
+
+## Reporting a problem
+
+Include the **ABAP FS Agents** log, the agent name and version, and your VS Code and ABAP FS versions. Remove system names, users and any other sensitive data first.
+
 # ABAP Language Model Tools (AI Assistant Features)
 
 Language Model Tools are the built-in capabilities that GitHub Copilot uses automatically when you ask it questions in chat. You don't call these tools yourself — Copilot selects and runs the right tool based on what you ask.
@@ -366,7 +971,7 @@ Make sure you are in **Agent mode** (not Ask or Edit) for full tool access.
 
 Most tools require an active SAP connection. When no SAP system is connected, tools are hidden from Copilot to save context tokens. The **abapfs_search_documentation** tool is always available regardless of connection status — use it to ask about features and setup.
 
-Connect to a SAP system (`Ctrl+Shift+P` → **ABAP FS: Connect to an ABAP system**) to enable all 40+ tools.
+Connect to a SAP system (`Ctrl+Shift+P` → **ABAP FS: Connect to an ABAP system**) to enable all available SAP tools.
 
 ## How it works
 
@@ -384,14 +989,28 @@ When you type a question, Copilot picks the appropriate tool behind the scenes:
 
 ### Search & Navigation
 
-1. **abapfs_search_objects** — Search for objects by name pattern using wildcards (e.g. `Z*PRICING*`, `BAPI_USER*`)
-2. **abapfs_get_object_source** — Read source code from any ABAP object. Use `methodName` to extract a single method (e.g. "Show me the FACTORY method from CL_SALV_TABLE")
-3. **abapfs_search_object_source** — Search for text within source code; supports regex and can list all methods in a class
+1. **abapfs_search_objects** — Search for objects by name pattern using wildcards (e.g. `Z*PRICING*`, `BAPI_USER*`). Copilot can also pass an optional `intent` describing what it is looking for; see [Searching by intent](#searching-by-intent)
+2. **abapfs_get_object_source** — Read active or inactive source code from any ABAP object. Use `methodName` to extract a single method (e.g. "Show me the FACTORY method from CL_SALV_TABLE")
+3. **abapfs_search_object_source** — Search for text within source code; supports regex and can list all methods in a class. Also takes an optional `intent`; see [Searching by intent](#searching-by-intent)
 4. **abapfs_get_object_info** — Get metadata about an object (type, line count, cache status)
-5. **abapfs_batch_get_lines** — Read source code from multiple objects in one call
+5. **abapfs_batch_get_lines** — Read active or inactive source code from multiple objects in one call
 6. **abapfs_get_object_by_uri** — Access an object directly using its ADT URI path
-7. **abapfs_find_usages** — Find all places where an object, method, or symbol is referenced
+7. **abapfs_find_usages** — Find all places where an object, method, or symbol is referenced. With `includeSnippets`, an optional `intent` can hide references whose snippets do not fit; see [Searching by intent](#searching-by-intent)
 8. **abapfs_get_connected_systems** — List the SAP system connection IDs currently active in VS Code
+
+#### Searching by intent
+
+`abapfs_search_objects` takes an optional `intent`: a one-sentence description of the operation or purpose Copilot is looking for, such as _"Find the function module that locks a user account"_. Copilot leaves it out when it already knows the object name.
+
+The search itself is unchanged: SAP's ADT service matches the name pattern. When you have turned on a [System One engine for object search](decision-models.md#use-jev-or-laya-in-copilot-tools), the matches are then scored against the intent by Jev or Laya, and only the objects that score well are returned to Copilot. Fewer results means less text in the model's context.
+
+Without an engine selected, or with no intent, the tool returns the ADT results as before. If the engine is unreachable or fails for any reason, the original ADT results are returned; a failure never fails the search. See [Use Jev or Laya in Copilot tools](decision-models.md#use-jev-or-laya-in-copilot-tools) for setup, the settings, what is sent, and how the cutoff works.
+
+`abapfs_search_object_source` and `abapfs_find_usages` take the same optional `intent`, each with its own engine and cutoff setting. They judge ABAP source, not just names: source search judges each match with its context lines, and find usages judges each reference by its source snippet, so it only applies when Copilot asks for snippets (`includeSnippets`). With Jev those lines of source are sent to TypeSafe, so both are off by default.
+
+#### Incomplete results
+
+ADT returns at most `maxResults` objects (20 by default). The tool asks for one more than that. When more objects match, the result says the list is incomplete and suggests narrowing the pattern, adding types, or raising `maxResults`. This note appears whether or not a System One engine is used.
 
 ### Object Management
 
@@ -399,7 +1018,7 @@ When you type a question, Copilot picks the appropriate tool behind the scenes:
 10. **abapfs_get_object_url** — Generate a SAP GUI WebGUI URL for an object (useful for browser automation)
 11. **abapfs_get_workspace_uri** — Get the VS Code `adt://` URI for an object (needed before editing it)
 12. **abapfs_open_object** — Open an object in the VS Code editor
-13. **abapfs_activate_object** — Activate ABAP objects after editing (similar to pressing the Activate button in SE80)
+13. **abapfs_activate_object** — List inactive objects with backend activation URLs and resolvable ABAP FS workspace URIs, activate a selected URL batch, then verify that the objects are no longer inactive
 
 ### Code Quality & Testing
 
@@ -407,50 +1026,495 @@ When you type a question, Copilot picks the appropriate tool behind the scenes:
 15. **abapfs_create_test_include** — Create a unit test class include for an existing class
 16. **abapfs_run_atc_analysis** — Run ATC (ABAP Test Cockpit) code quality checks on an object
 17. **abapfs_get_atc_highlights** — Read the current ATC warning/error highlights visible in the editor
+17a. **abapfs_run_class** — Run an allowlisted console class and return its output. Off by default; see [Class Run Tool](#class-run-tool)
 
 ### Transport & Text
 
 18. **abapfs_manage_transports** — Get transport details, list user transports, compare transports. Falls back to direct SQL on older systems.
-19. **abapfs_manage_text_elements** — Read, create, or update text elements in programs, classes, or function groups. READ works on all systems; CREATE/UPDATE requires a newer system.
+19. **abapfs_get_object_transport_status** — Read the current transport-lock status for exactly one ABAP object. Returns locked, not locked, or local details; it is read-only and does not accept bulk input.
+19a. **abapfs_set_transport_for_next_object_save** — Arm a short-lived, user-approved transport for the next save of one exact `adt://` resource. The choice is revalidated at the write boundary; it never silently chooses another request.
+20. **abapfs_manage_text_elements** — Read, create, or update text elements in programs, classes, or function groups. READ works on all systems; CREATE/UPDATE requires a newer system.
 
 ### Data & SQL
 
-20. **abapfs_run_sql_query** — Run ABAP SQL queries and display results in an interactive table view
-21. **abapfs_get_sql_syntax** — Get ABAP SQL syntax rules (Copilot calls this before writing queries to avoid syntax errors)
+21. **abapfs_run_sql_query** — Run ABAP SQL queries and display results in an interactive table view
+22. **abapfs_get_sql_syntax** — Get ABAP SQL syntax rules (Copilot calls this before writing queries to avoid syntax errors)
+23. **abapfs_workbook_cell_settings** — Read or set the cell names, system markers and row limits of an [SAP Data Workbook](#sap-data-workbooks-sapwb) (`.sapwb`); notebook editing tools cannot set them
 
 ### Diagrams
 
-22. **abapfs_create_mermaid_diagram** — Generate and display flowcharts, sequence diagrams, ER diagrams, and more
-23. **abapfs_validate_mermaid_syntax** — Check Mermaid diagram code for syntax errors
-24. **abapfs_get_mermaid_documentation** — Retrieve Mermaid syntax reference for a specific diagram type
-25. **abapfs_detect_mermaid_diagram_type** — Auto-detect the type of a Mermaid diagram from its code
+24. **abapfs_create_mermaid_diagram** — Generate and display flowcharts, sequence diagrams, ER diagrams, and more
+25. **abapfs_validate_mermaid_syntax** — Check Mermaid diagram code for syntax errors
+26. **abapfs_get_mermaid_documentation** — Retrieve Mermaid syntax reference for a specific diagram type
+27. **abapfs_detect_mermaid_diagram_type** — Auto-detect the type of a Mermaid diagram from its code
 
 ### Runtime Analysis
 
-26. **abapfs_analyze_dumps** — List and analyze ST22 runtime errors
-27. **abapfs_analyze_traces** — Analyze performance traces; detects bottlenecks automatically
-28. **abapfs_get_version_history** — View version history, retrieve source code at a past version, or compare two versions of an object
+28. **abapfs_analyze_dumps** — List and analyze ST22 runtime errors
+29. **abapfs_analyze_traces** — Analyze performance traces; detects bottlenecks automatically
+30. **abapfs_get_version_history** — View version history, retrieve source code at a past version, or compare two versions of an object
 
 ### Debugging
 
-29. **abapfs_manage_debug_session** — Start or stop an ABAP debugging session
-30. **abapfs_manage_breakpoints** — Set or remove breakpoints (supports conditions)
-31. **abapfs_step_debugger** — Step over, step into, step return, or continue execution
-32. **abapfs_inspect_variable** — Inspect variable values and internal table contents during a debug session
-33. **abapfs_get_debug_stack** — View the current call stack
-34. **abapfs_get_debug_status** — Check whether a debug session is active
+31. **abapfs_manage_debug_session** — Start or stop an ABAP debugging session
+32. **abapfs_manage_breakpoints** — Set or remove breakpoints (supports conditions)
+33. **abapfs_step_debugger** — Step over, step into, step return, or continue execution
+34. **abapfs_inspect_variable** — Inspect variable values and internal table contents during a debug session
+35. **abapfs_get_debug_stack** — View the current call stack
+36. **abapfs_get_debug_status** — Check whether a debug session is active
 
 ### System & Extension
 
-35. **abapfs_get_sap_system_info** — Get SAP system details: client, release, system type (S/4HANA vs ECC), timezone. Results are cached for 24 hours. Use the **Refresh SAP System Info Cache** command to clear the cache.
-36. **abapfs_search_documentation** — Search the ABAP FS extension documentation and settings reference
-37. **abapfs_export_adt_discovery** — Export the full ADT discovery tree from a connected SAP system to markdown files for API investigation
-38. **abapfs_manage_subagents** — Configure AI subagents that delegate tasks to cheaper/faster models to reduce API costs
-39. **abapfs_manage_heartbeat** — Control the background heartbeat monitoring service (add monitoring tasks, set reminders, check status)
+37. **abapfs_get_sap_system_info** — Get SAP system details: client, release, system type (S/4HANA vs ECC), timezone. Results are cached for 24 hours. Use the **Refresh SAP System Info Cache** command to clear the cache.
+38. **abapfs_search_documentation** — Search the ABAP FS extension documentation and settings reference
+39. **abapfs_export_adt_discovery** — Export the full ADT discovery tree from a connected SAP system to markdown files for API investigation
+40. **abapfs_manage_subagents** — Configure AI subagents that delegate tasks to cheaper/faster models to reduce API costs
+41. **abapfs_manage_heartbeat** — Control the background heartbeat monitoring service (add monitoring tasks, set reminders, check status)
+
+### Repository Comparison
+
+42. **abapfs_list_repository_workflows** — List persistent repository comparison workflows and their current status
+43. **abapfs_get_repository_workflow** — Read selected workflow state, criteria, summaries, a filtered artifact page, or a bounded per-object raw/formatted diff
+44. **abapfs_create_repository_workflow** — Create a source-to-target comparison between two connected systems
+45. **abapfs_update_repository_workflow_criteria** — Update discovery scope and invalidate earlier derived results
+46. **abapfs_run_repository_workflow_step** — Run discovery, rebuild inventory comparison, or compare selected source
+47. **abapfs_open_repository_workflow** — Open or focus the Repository Comparison Workflow webview
+48. **abapfs_prepare_repository_assisted_apply** — Prepare a non-mutating, safety-reviewed assisted-apply plan
+48a. **abapfs_apply_repository_workflow_object** — Stage and save every applicable changed text resource for one eligible object from the workflow's user-saved Copilot selection, using an explicit user-directed transport choice and inactive-source verification. It persists the complete attempt and returns its ID.
+48b. **abapfs_record_repository_workflow_object_activation** — Persist verified activation success or failure for one apply attempt and its exact object URL set. Success marks the selected object done.
+
+See [Repository Comparison](#repository-comparison) for the complete workflow and safety boundaries.
 
 ### Documentation
 
-40. **abapfs_build_test_documentation** — Generate a Word document from Playwright test screenshots, organized by scenario
+49. **abapfs_build_test_documentation** — Generate a Word document from Playwright test screenshots, organized by scenario
+
+# Class Run Tool
+
+The `abapfs_run_class` tool lets AI assistants (Copilot, Agent Chat and MCP clients) run ABAP console classes — classes that implement `IF_OO_ADT_CLASSRUN` — and read their output. It works like **Run** in ADT, without needing the class to be open in the editor.
+
+The tool is off by default. Each class must be allowed for each system before it can run.
+
+These settings only apply to the AI tool. The **ABAP FS: ABAP Run console application** command you run yourself works as before.
+
+## Setup
+
+Add the settings to your **User Settings** (`Ctrl+Shift+P` → **Preferences: Open User Settings (JSON)**). Workspace settings are ignored, so a workspace you open cannot turn the tool on.
+
+```json
+{
+  "abapfs.classRun.enabled": true,
+  "abapfs.classRun.allowedClasses": {
+    "dev100": ["ZCL_DEMO_REPORT", "ZCL_DATA_FIX"]
+  }
+}
+```
+
+- **Connection IDs** are the system names you see in ABAP FS, such as `dev100`.
+- **Class names** must be exact, ignoring case. Wildcards are not supported: every class is approved one by one, and new classes can't run until you add them.
+- **Systems without an entry**, or with an empty list, allow no classes at all.
+
+The AI must name one exact class.
+
+**When changes take effect**
+
+- **Turning the tool on or off:** Copilot picks it up straight away. For MCP clients (including Agent Chat agents), restart VS Code, then start a new session in your MCP client so it sees the updated tool list.
+- **Allowed classes and wait time:** apply to the next run. No restart needed.
+
+## Running a Class
+
+Ask in chat, for example:
+
+> *"Run ZCL_DEMO_REPORT on dev100 and summarise the output."*
+
+The class runs in SAP with your user and authorizations. It runs the **active** version; save and activate your changes first.
+
+## Long-Running Classes
+
+ABAP FS waits up to `abapfs.classRun.inlineWaitSeconds` (default 10 seconds, up to 11 minutes) for the class to finish:
+
+- **Finishes in time:** the AI gets the output straight away.
+- **Still running:** the AI gets a **run ID** and can ask for the result later, on the same connection. The class keeps running; nothing is stopped.
+
+The AI should check the run ID rather than starting the class again. Each status check tells it how long the class has been running, or how long it took once finished. Results are kept in memory for 90 minutes after the class finishes; at most 20 are kept, and at most 10 classes can be running at once. Reloading VS Code loses all run IDs; classes already started in SAP may still finish. Output longer than 200,000 characters is truncated.
+
+## Safety
+
+- **Production systems are blocked.** ABAP FS uses the client category reported by SAP. If the category starts with `P`, or ABAP FS cannot read the client details, the class does not run. There is no override.
+- **Allowlist only what you trust.** A class can change data. Allowing a class name does not limit what its code does, so be careful when the AI can also edit that class.
+- **Failed runs are not retried.** The AI gets SAP's error message and the HTTP status. If a run fails, the class may already have done some of its work. Check before running it again.
+- **You approve what runs.** When the tool is off or a class isn't allowed, the AI is told to ask you.
+- **Disabling the tool** blocks new runs and status checks straight away, including from MCP clients that still list the tool until you restart. Classes already running in SAP are not stopped.
+
+## Settings
+
+| Setting | Default | Description |
+|---|---|---|
+| `abapfs.classRun.enabled` | `false` | Make the tool available to AI assistants |
+| `abapfs.classRun.allowedClasses` | `{}` | Classes allowed per connection ID |
+| `abapfs.classRun.inlineWaitSeconds` | `10` | Seconds (10–660) to wait before returning a run ID |
+
+# Decision Models: Jev and Laya
+
+A decision model does not write an explanation or generate code. It answers a structured
+question about text with probabilities that software can use directly.
+
+ABAP FS supports two of them, and they speak the same protocol:
+
+- **Jev**, a hosted service from TypeSafe AI.
+- **Laya**, an open-source model you run yourself.
+
+Both are optional, and nothing calls either one unless you choose to. Each provides a
+playground where you can try it with your own text, files, and ABAP objects. You can also
+turn on [Jev or Laya for object search, find usages, and source search](#use-jev-or-laya-in-copilot-tools), which is off by
+default.
+
+## Choose an engine
+
+| | Jev | Laya |
+| --- | --- | --- |
+| Setup | An API key | Install and keep a local server running |
+| Where your text goes | To TypeSafe | Nowhere; it stays on your machine |
+| Cost | Billed by TypeSafe per request | Free |
+| Speed | Fast | A second or more per question without a GPU |
+| Answer quality | Stronger, including questions with many options | Weaker out of the box |
+
+If you only want to try the idea, Jev takes minutes and gives better answers. If your
+organization will not allow SAP source code to leave the network, Laya is the option that
+can work at all.
+
+Configuring both is supported. Each gets its own command and its own panel, so you can keep
+both open and compare answers on the same state.
+
+!!! tip "Not sure yet?"
+    Run **ABAP FS: About Jev and Laya** from the Command Palette. It summarizes both, shows
+    which are configured, and gives the exact commands to enable each. It is always
+    available, even when neither engine is configured.
+
+## Set up Jev
+
+You need your own TypeSafe API key, in the `TYPESAFE_API_KEY` environment variable.
+
+=== "PowerShell"
+
+    ```powershell
+    $env:TYPESAFE_API_KEY = "your-key"
+    ```
+
+=== "macOS or Linux"
+
+    ```bash
+    export TYPESAFE_API_KEY="your-key"
+    ```
+
+Set `TYPESAFE_BASE_URL` as well if TypeSafe has given you a different endpoint. It is
+optional and the hosted API is used when it is unset.
+
+!!! warning "Data is sent to TypeSafe"
+    The state, question, options or criteria, selected model, and attachment contents are
+    sent to TypeSafe when you select **Ask Jev**. Do not submit SAP source code or other
+    private data unless your organization permits sending it to TypeSafe.
+
+## Set up Laya
+
+Laya runs as a local HTTP server that speaks the same protocol as Jev. ABAP FS only talks to
+it; installing and running it is yours to manage.
+
+Install it and start the server:
+
+```bash
+pip install "laya[serve]"
+laya-serve
+```
+
+The first start downloads model weights, so allow a few minutes.
+
+!!! warning "The server binds every interface by default"
+    `laya-serve` listens on port 8000 and, unless you tell it otherwise, binds `0.0.0.0`,
+    which reaches it from anywhere that can route to your machine. Set `LAYA_HOST` to
+    `127.0.0.1` before starting it if only VS Code on the same machine needs it.
+
+Then point ABAP FS at it:
+
+=== "PowerShell"
+
+    ```powershell
+    $env:LAYA_BASE_URL = "http://127.0.0.1:8000"
+    ```
+
+=== "macOS or Linux"
+
+    ```bash
+    export LAYA_BASE_URL="http://127.0.0.1:8000"
+    ```
+
+If you protect the server with a bearer token, set `LAYA_API_KEY` to the same value.
+Otherwise leave it unset.
+
+`LAYA_BASE_URL` is deliberately separate from `TYPESAFE_BASE_URL`, so pointing one engine
+somewhere else never redirects the other.
+
+!!! info "Laya is weaker out of the box"
+    Its authors describe it as a base to fine-tune rather than something to trust
+    unmodified. Expect noticeably worse answers on yes-or-no questions and on questions with
+    more than about twenty options. Describing your options and criteria carefully matters
+    more here than it does with Jev.
+
+## Restart VS Code
+
+Environment variables are read when VS Code starts. After setting one, close every VS Code
+window and start it again from the configured environment, or the command will stay hidden.
+The variable names are case-sensitive on macOS and Linux.
+
+## Open a playground
+
+Open the Command Palette (`Ctrl+Shift+P`) and run one of:
+
+**ABAP FS: Ask Jev**
+
+**ABAP FS: Ask Laya**
+
+Each command appears only when its engine is configured. Neither playground requires a SAP
+connection unless you want to attach an ABAP object.
+
+## Ask a question
+
+1. Enter the **State** the model should evaluate. Any text is accepted, including JSON text.
+2. Choose a **Question type**.
+3. Write one focused **Question** about the state.
+4. Define the available options or criteria.
+5. Optionally set a model, change the timeout, or set a token budget.
+6. Select **Ask Jev** or **Ask Laya**.
+
+Leave **Model** empty to accept the default. Jev then uses TypeSafe's current `jev-latest`
+model. Laya routes to a checkpoint based on the language it detects, which you can override
+by naming `english`, `multilingual`, or `typed-decisions`.
+
+### Token budget (Laya only)
+
+Laya reads only as much of the state as its token budget allows and silently drops the
+rest, so the panel offers a **Token budget** field.
+
+Leave it empty to accept the checkpoint default, which is the fastest option and enough for
+a short state. Raise it, up to 8192, when the answer reports that the state was truncated.
+A larger budget reads more of a long state and takes longer.
+
+Jev sizes its own context and has no equivalent field.
+
+## Choose the right question type
+
+### Choice
+
+Use Choice when the model should select one option from a defined set.
+
+For example, given an ABAP object description, you could ask which category fits best and
+provide `business`, `technical`, and `generated` as options. Option descriptions are
+optional but useful when a short label is ambiguous.
+
+The result shows:
+
+- The option that was chosen
+- The confidence in that choice
+- The probability assigned to every option
+
+Confidence and the selected option's probability are related but not identical. Confidence
+summarizes how strongly the complete distribution favors one option.
+
+### Noul
+
+Use Noul for a yes-or-no judgment.
+
+For example: _"Do these two classes behave differently?"_
+
+The model returns the probability that the answer is **Yes**. The playground displays the
+more likely answer as **leans Yes** or **leans No**, together with its probability. Noul
+does not have a separate confidence value.
+
+### Score
+
+Use Score to measure degree along ordered, clearly described levels. Do not use it for a
+simple yes-or-no question.
+
+For example, to judge how different two classes are, define:
+
+0. No meaningful difference
+1. Small non-behavioral differences
+2. Significant behavioral differences
+
+The model returns a weighted position across the levels, so the score can be fractional. If
+the level probabilities are 86% for level 0, 10% for level 1, and 4% for level 2, the result
+is:
+
+```text
+0 × 0.86 + 1 × 0.10 + 2 × 0.04 = 0.18
+```
+
+The playground displays this as **scored 0.18 / 2**. It also shows distribution confidence,
+which indicates how concentrated the probabilities are across the levels.
+
+## Attach files and ABAP objects
+
+Place the cursor where the attachment should appear in the State field, then select:
+
+- **Add file** to choose a local text file.
+- **Add ABAP object** to choose a connected SAP system, search for an object, and attach
+  its source.
+
+The playground inserts a placeholder into the State field. The placeholder is replaced with
+the attachment content only when the request is sent. Each attachment displays its
+character count, along with an approximate expanded-state character count.
+
+## Request limits
+
+Jev limits tokens rather than characters, so ABAP FS does not reject a Jev request based on
+character count alone. Around 80,000 expanded characters may exceed the context limit, but
+the actual token count depends on the content and question. If TypeSafe rejects an oversized
+request, reduce the state or attach a smaller section.
+
+Laya publishes exact limits, and ABAP FS refuses a request that breaks one before sending
+it:
+
+- 50,000 characters of state, measured on the serialized text
+- 64 questions in one request
+- 100 options in one Choice question
+- 32 levels in one Score question
+- 512 options and score levels added up across all questions
+
+A request must also have a state; Laya rejects an empty one.
+
+## Read the result
+
+The default result view shows the selected answer, probabilities, confidence where
+available, model version, and token usage.
+
+When the model did not read the whole state, the result says so and reports how many tokens
+were dropped. Raise the token budget or shorten the state before trusting that answer.
+
+Select **Show raw output** to inspect the complete structured response in a popup. This is
+useful when you need exact values beyond the visual summary.
+
+## If an engine is unavailable
+
+The playground reports a clear message when:
+
+- The credential is missing or rejected, naming the variable to check
+- The engine cannot be reached, which for Laya usually means the local server is not running
+- The request times out or is rate-limited
+- The state exceeds the engine's limit
+
+Both engines are optional. These failures do not affect SAP connections or other ABAP FS
+features.
+
+## Use Jev or Laya in Copilot tools
+
+Three tools that Copilot uses can ask Jev or Laya to keep only the results that fit what
+Copilot is looking for, so Copilot reads a short list instead of every result. Each is off by
+default and is turned on separately.
+
+| Feature | Tool | What is judged |
+| --- | --- | --- |
+| `search` | `abapfs_search_objects` | Each candidate object's name, type, and description |
+| `findUsages` | `abapfs_find_usages` | The source snippet of each reference |
+| `searchSource` | `abapfs_search_object_source` | Each matched line with its surrounding lines |
+
+In each case the SAP system finds the candidates first: ADT matches the name pattern, finds the
+references, or the text search finds the matching lines. The engine then judges each candidate
+against the `intent` Copilot supplied. The sections below describe object search in detail;
+[find usages and source search](#find-usages-and-source-search) work the same way with the
+differences noted there.
+
+### Turn it on
+
+1. Set up [Jev](#set-up-jev) or [Laya](#set-up-laya) and restart VS Code, as described above.
+2. Open Settings and search for **System One**.
+3. Under **Abapfs › System One: Features**, set `search`, `findUsages`, or `searchSource` to `jev`
+   or `laya`. `Off` makes no model requests.
+4. Optionally change the matching row under **Abapfs › System One: Cutoffs**.
+
+```json
+{
+  "abapfs.systemOne.features": { "search": "jev", "findUsages": "jev", "searchSource": "Off" },
+  "abapfs.systemOne.cutoffs": { "search": 0.5, "findUsages": 0.5, "searchSource": 0.5 }
+}
+```
+
+Both settings are tables with one row per feature. Selecting an engine that is not configured
+does not break the tool; it simply returns its normal results.
+
+### When it runs
+
+The engine is called only when all of these are true:
+
+- An engine is selected for the feature.
+- Copilot passed a non-blank `intent`. Copilot leaves it blank when it already knows what it
+  wants.
+- For object search, the search is not an exact name lookup. A pattern without wildcards that
+  matches an object by name returns that object directly.
+- For find usages, Copilot also asked for snippets (`includeSnippets`). Without snippets there
+  is nothing for the engine to judge, so `intent` is ignored.
+
+### What is sent
+
+For object search, the System One model receives the intent, the requested object types, and
+for each candidate its **name, type, and description**. It does not receive ABAP source code,
+package names, URIs, or your connection details.
+
+!!! warning "Find usages and source search send ABAP source"
+    For these two features each question carries a few lines of ABAP source (the snippet or the
+    matched line with its context), along with the object name and type and the intent. With
+    Jev that source leaves your network and goes to TypeSafe. Use Laya, or leave these features
+    off, if your organization does not allow that.
+
+!!! warning "Jev sends this to TypeSafe"
+    With Jev, the intent and candidate descriptions leave your network, as they do from the
+    playground. Use Laya if that is not allowed. Your own object names and descriptions
+    count as private data.
+
+### How results are chosen
+
+Candidates go to the engine in batches, one yes-or-no question per candidate: up to 20 per
+batch for object search and up to 10 for the other two, whose questions carry more text. Each
+answer is a probability. The tool then:
+
+- Keeps candidates that score at or above the cutoff, best first for objects and references.
+- Tells Copilot how many were hidden and that a call without `intent` shows them.
+- Returns the original results, with a note, when no candidate reaches the cutoff.
+
+The cutoff is the row for the feature in `abapfs.systemOne.cutoffs`, a number from 0 to 1 that
+defaults to `0.5`.
+
+| Cutoff | Effect |
+| --- | --- |
+| Lower (e.g. `0.3`) | Keeps more candidates, so fewer correct results are hidden. |
+| `0.5` (default) | Balanced. Keeps borderline matches. |
+| Higher (e.g. `0.7`) | Shorter lists, which helps when many similar results exist (for example a family of near-identical function modules). |
+
+For object search the engine sees only names and descriptions, so it cannot tell what an
+object does. A generic or missing description lowers the score, and two objects with the same
+description score alike. Treat the result as a list of leads to inspect, not a verified answer.
+
+### Find usages and source search
+
+- **Find usages** judges each reference by the source snippet around it. Only the page being
+  returned (`startIndex` plus `maxResults`) is judged, so paging works as before. References
+  for which no snippet could be retrieved are kept and listed after the judged ones. A page of
+  more than 100 references is not judged.
+- **Source search** judges each match, including matches in enhancements, by the matched line
+  and its context lines. An object whose matches are all hidden is left out, and the counts
+  reflect what is shown. More than 100 matches are not judged.
+
+### If the engine fails
+
+The tool never fails because of the engine. If it is not configured, cannot be reached, times
+out (the whole ranking has 2 minutes), is rate-limited, returns an unusable answer, or the
+request is cancelled, the original results are returned unchanged.
+
+### See what it did
+
+Set the **ABAP FS** output channel to **Debug** (the gear icon in the Output panel, **Set
+Log Level**). Each engine call logs a line before and after it, and one line listing every
+candidate's score. The timestamps show how long each call took, which is typically a few
+hundred milliseconds for object search and longer for the other two.
 
 # AI Subagents for Optimized ABAP Development
 
@@ -466,9 +1530,9 @@ AI Subagents are specialized AI assistants, each focused on one type of ABAP tas
 
 ## Available Subagents
 
-ABAP FS provides one unified subagent system with **22 packaged agents**:
+ABAP FS provides one unified subagent system with **23 packaged agents**:
 
-- **13 general ABAP agents**, individually configurable and individually enabled.
+- **14 general ABAP agents**, individually configurable and individually enabled.
 - **9 SAP testing agents**, available together when the SAP testing folder is ready.
 
 The prompts are packaged with the extension under `client/media/agents`. ABAP FS does not create, rename, disable, or delete `.github/agents` files in your workspace.
@@ -483,11 +1547,17 @@ The prompts are packaged with the extension under `client/media/agents`. ABAP FS
 | `abap-debugger` | Runtime debugging — breakpoints, stepping | 2 (Mid-tier) |
 | `abap-troubleshooter` | Analyze dumps, traces, performance issues | 2 (Mid-tier) |
 | `abap-data-analyst` | Query SAP tables, analyze data patterns | 2 (Mid-tier) |
+| `abap-repository-assisted-apply` | Review, apply, verify, and activate one user-selected repository-workflow object | 2 (Mid-tier) |
 | `abap-discoverer` | Find ABAP objects by name/pattern | 1 (Cheap/Fast) |
 | `abap-reader` | Read and extract info from source code | 1 (Cheap/Fast) |
 | `abap-creator` | Create new ABAP objects (shells) | 1 (Cheap/Fast) |
 | `abap-visualizer` | Create diagrams from code | 1 (Cheap/Fast) |
 | `abap-documenter` | Generate technical documentation | 1 (Cheap/Fast) |
+
+`abap-repository-assisted-apply` is deliberately one-object and non-interactive. The parent agent
+must pass one workflow ID, one saved object key, and the user's exact transport direction. The
+worker cannot choose objects or transports, edit source, run the user-only bulk transport check,
+process a batch, or retry a failure.
 
 ## How to Use Subagents
 
@@ -525,7 +1595,7 @@ Use the exact model names returned by `list_models`. The tier guidance is:
 | Tier | Agents | Example models |
 |------|--------|---------------|
 | 1 — Cheap/Fast | discoverer, reader, creator, visualizer, documenter | Claude Haiku 4.5, Gemini 3 Flash |
-| 2 — Mid-tier | usage-analyzer, quality-checker, historian, debugger, troubleshooter, data-analyst | GPT-4o, Claude Sonnet 4 |
+| 2 — Mid-tier | usage-analyzer, quality-checker, historian, debugger, troubleshooter, data-analyst, repository-assisted-apply | GPT-4o, Claude Sonnet 4 |
 | 3 — Premium | orchestrator, code-reviewer | Claude Sonnet/Opus 4.6, GPT-5.4 |
 
 **Avoid assigning premium models to Tier 1 agents** — it eliminates the cost benefit without improving results for simple tasks.
@@ -538,7 +1608,7 @@ Ask Copilot:
 Enable subagents
 ```
 
-General agents are enabled individually. You can pass selected `agentIds`, or omit them to enable all 13. Every agent being enabled must have an available model.
+General agents are enabled individually. You can pass selected `agentIds`, or omit them to enable all 14. Every agent being enabled must have an available model.
 
 ### Step 3 — Use the enabled agents
 
@@ -575,7 +1645,7 @@ Agent prompts, tool assignments, tiers, and descriptions are packaged and owned 
 ## Troubleshooting
 
 ### "Cannot enable subagents - missing models"
-Every general agent in the requested `agentIds` must have an available model. Enabling all 13 requires all 13 general models. Testing agents are a separate all-or-nothing group when the testing folder is ready.
+Every general agent in the requested `agentIds` must have an available model. Enabling all 14 requires all 14 general models. Testing agents are a separate all-or-nothing group when the testing folder is ready.
 
 ### Agent models are not taking effect
 Run `get_status` to confirm the user-level assignment and active state. Model changes take effect without reload. After an extension update, wait for startup reconciliation to reapply the saved assignments.
@@ -660,6 +1730,8 @@ Teaches Copilot to create `.sapwb` files — VS Code notebooks combining ABAP SQ
 ## Skill settings
 
 Skill availability is stored at user level in `abapfs.skills.enabledSkills`. A missing skill entry means enabled; the panel writes `false` for skills that you untick. The setting affects general ABAP FS skills only. Testing skills continue to use the SAP Testing feature gate and are not listed in the general skills panel.
+
+The same setting applies to AI tools connected through the [MCP server](../mcp-server.md#skills): a skill you untick is hidden from them too.
 
 # Heartbeat - Background Monitoring & Reminders
 
@@ -927,6 +1999,8 @@ The policy is enforced where ABAP FS actually writes to SAP, so it applies equal
 
 - **GitHub Copilot** — ABAP FS language model tools and Copilot's built-in file edits on `adt://` files
 - **External AI clients via the [MCP server](#mcp-server-for-external-ai-tools)** (Cursor, Claude Code, Cline, ...)
+- **[Agent Chat](#agent-chat-acp)** — agents' own file edits as well as their ABAP FS tools
+- **The [heartbeat](#heartbeat---background-monitoring-reminders)** — ABAP FS tools it calls in the background
 - **Manual actions** — saving in the editor, creating objects, activating, abapGit pull, ...
 
 > **Important:** The write policy is an additional safety net inside VS Code. SAP authorizations (authorization object `S_DEVELOP`) remain the authoritative control over what a user can change in the system.
@@ -939,7 +2013,7 @@ All write policy settings are only read from your **user settings**. Values in a
 | ---------------------------------- | ------------- | ------------------------------------------------------------------------------------------------------------- |
 | `abapfs.writePolicy.enabled`       | `false`       | Turns the write policy on                                                                                     |
 | `abapfs.writePolicy.mode`          | `"allowlist"` | `allowlist`: only operations matching a rule are allowed. `denylist`: operations matching a rule are blocked |
-| `abapfs.writePolicy.onViolation`   | `"block"`     | `block`: refuse the operation. `confirm`: ask with an **Allow once** button (never for MCP requests)          |
+| `abapfs.writePolicy.onViolation`   | `"block"`     | `block`: refuse the operation. `confirm`: ask with an **Allow once** button (never for MCP, Agent Chat or heartbeat) |
 | `abapfs.writePolicy.rules`         | `[]`          | List of rules, see below                                                                                      |
 
 ## Example
@@ -997,26 +2071,30 @@ Operation names are case-insensitive. A rule containing an unknown operation nam
 
 | Operation      | Covers                                                                                                                         |
 | -------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `write`        | Saving source code (editor saves, Copilot edits, `replace_string_in_abap_object`), creating a test include, Extract Method refactoring, abapGit pull (checked against the repository package, type `DEVC/K`) |
+| `write`        | Saving source code (editor saves, Copilot edits, `replace_string_in_abap_object`, repository comparison assisted apply), creating a test include, Extract Method refactoring, abapGit pull (checked against the repository package, type `DEVC/K`) |
 | `delete`       | Deleting objects                                                                                                               |
 | `create`       | Creating objects (command, create object editor, `abapfs_create_object` tool, RAP generator — every generated object)         |
 | `activate`     | Activating objects, including other inactive objects activated together and activation before unit test runs                  |
-| `textElements` | Creating or updating text elements (tool and text elements editor). Saving text elements also activates the object, so `activate` must be allowed as well |
+| `textElements` | Creating, updating or deleting text elements (tool and text elements editor). Saving text elements also activates the object, so `activate` must be allowed as well |
 
 ## Confirm Mode
 
 With `"abapfs.writePolicy.onViolation": "confirm"`, a violation shows a modal warning with an **Allow once** button instead of failing immediately. Closing the dialog blocks the operation.
 
-Requests that come from the **MCP server are always blocked** and never show this dialog, because the person at the keyboard may not be the one who triggered them.
+Requests from **MCP clients, Agent Chat agents and the heartbeat are always blocked** and never show this dialog, because the person at the keyboard may not be the one who triggered them.
+
+The [experimental activation verification](#object-activation) saves a class twice on its own to recover methods SAP left out. It never asks either: unless the rules allow `write` for the class, the activation is refused, because declining the second save would leave a temporary comment in SAP.
 
 ## Logging
 
-Every denied operation (and every **Allow once** override) is logged to the **ABAP FS** output channel with connection, operation, object type, name, package and source (`mcp` or `other`).
+Every denied operation (and every **Allow once** override) is logged to the **ABAP FS** output channel with connection, operation, object type, name, package and source (`mcp`, `agent-chat`, `heartbeat` or `other`).
 
 ## Limitations
 
 - Locks taken when you start typing in an editor are not restricted — only the actual save is.
 - Transport operations (release, delete, add user) are not object changes and are not covered.
+- Running code is not covered: the [class run tool](#class-run-tool), the Run Class command and the [ABAP REPL](#abap-repl) execute ABAP that can change anything your SAP user may change. The class run tool is off by default and has its own list of allowed classes.
+- Publishing service bindings, and linking, unlinking or switching the branch of an abapGit repository are not covered. abapGit pull is.
 - The check runs inside VS Code: changes made in SAP GUI, Eclipse ADT or other tools are not affected.
 
 # Enhanced Hover Information
@@ -1425,6 +2503,32 @@ Activation compiles your ABAP code and makes it executable — the equivalent of
 | Editor toolbar | Click the activation button (lightning icon) |
 | On save | Automatic, if **Auto-activate on save** is enabled in settings |
 
+## Experimental Activation Verification
+
+`abapfs.activation.experimentalVerification` is **off by default**. It is an **application-scoped**
+setting: enable it in User Settings only if you want to try the additional single-object activation
+checks. Workspace and Folder overrides are not supported.
+This workaround is **experimental and brittle**, not a guarantee of atomic activation.
+
+When enabled, ABAP FS compares saved editor text with SAP, checks whether the object remains
+inactive after activation, and tries to recover class methods SAP saved without listing them
+as inactive. Method comparisons reuse the repository formatter's ABAPLint token-aware whitespace
+normalization: repeated horizontal whitespace outside literals is ignored; literal contents are
+preserved. No method reordering or formatting writes are performed. Exact-save verification stays
+stricter, ignoring only CRLF differences and trailing whitespace between tokens. If tokenization
+cannot safely cover the source, comparison falls back to the original text (with CRLF normalized).
+If a source read fails, activation stops rather than silently skipping the check.
+
+Recovery temporarily adds a comment to the affected methods, saves the original source back,
+and activates again. Both saves are read back from SAP, and the final active source is checked
+against the pre-activation snapshot. Recovery stops if the source has changed in the meantime.
+These saves use normal locking and transport selection and can prompt for a transport.
+Interrupted or cancelled recovery can leave partial activation or a temporary comment in SAP;
+review the inactive source before retrying. Concurrent edits are not transactionally protected.
+
+This setting does not change **Load unactivated objects** or explicit batch activation, whose
+existing inactive-list verification remains in place.
+
 ## Mass Activation
 
 When you edit an object that has related inactive objects (e.g. a program with includes, or a class with methods), the extension detects them automatically and shows a selection dialog:
@@ -1507,6 +2611,1191 @@ Compare the same ABAP object side-by-side between two connected SAP systems — 
 - The diff opens as a standard VS Code side-by-side comparison — all editor shortcuts (e.g. `F7`/`Shift+F7` to jump between changes) work as normal.
 - Path differences between SAP versions are handled automatically (`Source Code Library` for newer systems, `Source Library` for older ones).
 - If the object does not exist in the target system, an error is shown.
+
+# Repository Comparison
+
+Repository Comparison gives you a persistent, reviewable way to compare a scoped set of ABAP repository objects across two connected SAP systems.
+
+Use it when you need more than a one-object diff: checking what exists in each system, comparing source for hundreds or thousands of objects, exporting the results, or preparing selected changes for careful manual application.
+
+## What the workflow does
+
+The workflow has three stages:
+
+1. **Scope and discovery** — query both systems for matching TADIR objects and compare the saved inventories locally.
+2. **Compare systems** — select objects present on both systems, download source snapshots, and compare them locally.
+3. **Assisted apply** — prepare a safety-checked plan, then either stage one chosen resource
+   manually or let Copilot save all changed text resources for one explicitly selected object with
+   user-directed transport and persisted verification history.
+
+Discovery, inventory comparison, source comparison, and plan preparation do not modify SAP objects.
+
+!!! warning "Assisted apply is not deployment automation"
+    Staging places reviewed source in an unsaved target editor. You still review, save, choose a transport when SAP asks, and activate through the normal ABAP FS flow.
+
+## Prerequisites
+
+- Two different SAP systems connected in the current VS Code window
+- A customer object-name or package scope
+- Access to query TADIR and read the selected repository objects on both systems
+
+For example, a workflow could compare source `DEV100` with target `QAS100`, limited to package `ZDEMO*` and object types `CLAS`, `PROG`, and `DDLS`.
+
+## Open the workflow
+
+Open the Command Palette (`Ctrl+Shift+P`) and run:
+
+**ABAP FS: Repository Comparison Workflow**
+
+From the start page you can create, open, duplicate, archive, or permanently delete workflows. A workflow keeps its criteria, checkpoints, inventories, snapshots, comparisons, and plans on disk so you can close VS Code and continue later.
+
+## Where to go next
+
+- [Run a comparison](#run-a-repository-comparison) — create a workflow, choose a scope, select objects, and understand the results.
+- [Use Repository Comparison with Copilot](#repository-comparison-with-copilot) — dedicated LM tools, efficient reads, examples, and safety boundaries.
+- [Use assisted apply safely](#assisted-apply) — review, stage, save, and activate without bypassing safeguards.
+- [Technical reference](#repository-comparison-technical-reference) — criteria, statuses, filtering, concurrency, persistence, exports, and AI tools.
+
+
+# Run a Repository Comparison
+
+This guide follows the three stages shown in the Repository Comparison Workflow webview.
+
+You can run the same persistent workflow through Copilot. See [Repository Comparison with Copilot](#repository-comparison-with-copilot) for the dedicated LM tools, example prompts, and bounded result reads.
+
+## 1. Create the workflow
+
+1. Connect both SAP systems in VS Code.
+2. Run **ABAP FS: Repository Comparison Workflow**.
+3. Select the source and target connections.
+4. Enter an optional description and choose **Create workflow**.
+
+Source and target are fixed for the life of the workflow. Check the direction before running discovery, and check it again before assisted apply.
+
+## 2. Define the discovery scope
+
+Enter at least one object-name pattern or package pattern.
+
+| Criterion | Behaviour |
+|---|---|
+| Object name pattern | One pattern with `*` for any characters and `?` for one character |
+| Exclude object names | Comma-separated wildcard patterns |
+| Package patterns | Comma-separated patterns such as `ZDEMO*` or `/EXAMPLE/*` |
+| Object types | Leave empty for every supported type, or select only the types you need |
+| Customer namespaces | Exact namespace values |
+| Authors | Exact author values |
+| Created from/to | Inclusive dates in `YYYYMMDD` format |
+| Include subpackages | Resolves and includes child packages |
+| Include deleted/generated/`$TMP` | Includes objects normally excluded from discovery |
+
+When both an object-name pattern and package patterns are present, an object must match both.
+
+Package patterns `*` and `/*` are rejected because they are unrestricted. Prefer the narrowest useful scope: broad discovery can query and later download a large part of a repository.
+
+Choose **Save criteria** to persist the scope without running it, or **Run discovery** to save and start.
+
+!!! warning "Saving criteria resets derived results"
+    Saving criteria clears previous discovery output, inventory comparison, source selection, downloaded snapshots, source comparison, and assisted-apply results. Do not use it as a resume button.
+
+## 3. Discover both systems
+
+Discovery queries source and target independently and saves an inventory for each system. When both inventories finish, their existence comparison runs locally and automatically.
+
+The inventory tables show:
+
+- object name and type;
+- package;
+- classification (`custom`, `standard`, `partner`, `generated`, or `uncertain`);
+- the reason for that classification.
+
+You can filter and sort either table, then export it.
+
+If you pause discovery, the current package checkpoint is saved. **Resume discovery** continues from that checkpoint. Running an already completed discovery again is a deliberate rerun and clears downstream results.
+
+## 4. Review inventory presence
+
+The comparison table reports each unique repository key as:
+
+- **Present on both** — potentially available for source comparison;
+- **Only on source** — no corresponding target object;
+- **Only on target** — no corresponding source object;
+- **Error** — inspect the row before continuing.
+
+A repository key includes program ID, object type, and object name. Objects with the same name but different types remain separate rows.
+
+`DEVC` package containers remain visible in the inventory but cannot be selected for source comparison. Downloading a package container could recursively repeat work already represented by its individual objects.
+
+## 5. Select source-comparable objects
+
+By default, all comparable objects are selected.
+
+Use the controls above the table to change that:
+
+- **Select all comparable objects** selects or clears the full comparable set.
+- **Select filtered** adds every comparable row matching the current table filters.
+- **Clear filtered** removes matching rows while preserving selections outside the filter.
+- The checkbox in each row selects one object.
+
+Table filters use prefix matching by default. Add a trailing space for an exact match, or use `*` and `?` wildcards.
+
+For example:
+
+- `CL` matches types beginning with `CL`;
+- `CLAS ` matches only `CLAS`;
+- `ZCL_*` matches class names beginning with `ZCL_`.
+
+For a large explicit selection, export the inventory comparison. Its first column is
+**Selected**. Mark wanted rows with `X`, `TRUE`, `1`, or `YES`, then choose **Import selection**.
+The import replaces the current checks. Unknown keys and objects that are not present on both
+systems, including excluded package containers, are reported and ignored.
+
+Selection controls are locked while source download or comparison is running. After pausing, you
+can change or import a selection and choose **Apply changed selection and resume**. Snapshots for
+deselected objects are deleted, snapshots for retained objects are verified and reused, and newly
+selected or incomplete objects are downloaded.
+
+## 6. Configure verification and downloads
+
+The comparison stage has three independent concurrency controls:
+
+- **Parallel downloads from source** — 1 to 10 SAP object downloads.
+- **Parallel downloads from target** — 1 to 10 SAP object downloads.
+- **Parallel local snapshot verification** — 1 to 128 local verification tasks; default 32.
+
+The first two values affect SAP and network load. Local verification reads only the workflow folder and does not send SAP requests.
+
+On resume, both sides are verified before missing snapshots are downloaded. The progress label changes from **Verifying current state before resuming…** to **Downloading source and target snapshots…** at the real phase boundary.
+
+Choose **Compare selected source code** to save the selection, download both sides, and run the local comparison.
+
+## 7. Read source-comparison results
+
+| Status | Meaning |
+|---|---|
+| `identical` | Source and target snapshot hashes match |
+| `different` | At least one resource file differs |
+| `partial` | One or both snapshots were incomplete |
+| `source-missing` / `target-missing` | An expected snapshot manifest is absent |
+| `error` | The comparison could not be completed |
+
+Each downloaded object keeps an exact raw snapshot and a comparison-only snapshot formatted with
+one fixed ABAPLint configuration. The table shows source/target line totals, changed-file counts,
+and added, removed, and changed lines for both representations.
+
+Use **Raw diff** to review the exact downloaded SAP source or **Formatted diff** to suppress case
+and layout differences. If an object contains several changed text resources, you are prompted to
+choose one. Formatting failures leave the raw snapshot available and disable the formatted diff.
+
+## 8. Pause, resume, and rerun
+
+- Pausing freezes the elapsed timer and preserves completed snapshots.
+- Closing the Repository Comparison Workflow panel intentionally pauses an active workflow. This
+  provides a safety stop for both manually started and Copilot-started work.
+- Resuming rechecks saved snapshots locally, then downloads only missing or invalid ones.
+- Changing only the three concurrency values does not invalidate discovery or snapshots.
+- Supplying a new source selection clears earlier snapshots and downstream results.
+- Saving discovery criteria clears the entire derived workflow.
+
+If Copilot started the operation, closing the panel is reported to Copilot as a user stop. Copilot
+must inform you that the workflow paused and must not resume it without a new request.
+
+If some selected snapshots cannot be downloaded, successful comparisons remain available and the
+workflow is marked **partial**. You can prepare assisted apply for the successful comparison rows;
+partial rows are blocked individually. Choose **Retry incomplete objects** to retry them while
+reusing verified snapshots.
+
+If a step fails, read its displayed error before resetting anything. Retrying without changing criteria or selection preserves reusable artifacts.
+
+When the source comparison is complete or has reviewable partial results:
+
+- continue with [Assisted apply](#assisted-apply) only if you intend to review possible source-to-target changes;
+- see [Repository Comparison with Copilot](#repository-comparison-with-copilot) to inspect results or operate later stages through LM tools;
+- use the [Technical reference](#repository-comparison-technical-reference) for persistence, invalidation, statuses, and limits.
+
+
+# Repository Comparison with Copilot
+
+Copilot can create, inspect, configure, and run repository comparison workflows through dedicated ABAP FS language model tools.
+
+You can ask naturally:
+
+- "Create a repository comparison from DEV100 to QAS100."
+- "Limit the workflow to package ZDEMO* and classes."
+- "Run discovery and compare the inventories."
+- "Show me only objects that exist on the source."
+- "Compare the selected objects with source download concurrency 4."
+- "Prepare an assisted-apply plan and explain what is blocked."
+
+Workflow-changing tools open or focus the Repository Comparison Workflow webview so you can watch progress and review results. Read-only tools do not open it.
+
+## Available tools
+
+| Tool | Purpose |
+|---|---|
+| `abapfs_list_repository_workflows` | List workflow IDs, systems, current step, status, and last error |
+| `abapfs_get_repository_workflow` | Read selected state, criteria, summaries, or one filtered artifact page |
+| `abapfs_create_repository_workflow` | Create a persistent workflow for two connected systems |
+| `abapfs_update_repository_workflow_criteria` | Change discovery scope and invalidate existing derived results |
+| `abapfs_run_repository_workflow_step` | Run discovery, retry local inventory comparison, or run combined source comparison |
+| `abapfs_open_repository_workflow` | Open or focus a workflow without changing it |
+| `abapfs_prepare_repository_assisted_apply` | Prepare a non-mutating assisted-apply review plan |
+
+## Create and configure
+
+Creation requires two different connected system IDs:
+
+```text
+Create a repository comparison from DEV100 to QAS100 named "Demo comparison".
+```
+
+Creating the workflow also creates default criteria, but it does not run discovery.
+
+Ask Copilot to update criteria before discovery:
+
+```text
+Set package scope to ZDEMO*, include subpackages, and select CLAS and PROG only.
+```
+
+Supported criteria include:
+
+- include and exclude object-name patterns;
+- package patterns and subpackage expansion;
+- object types, namespaces, and authors;
+- creation-date range;
+- deleted, generated, and `$TMP` inclusion;
+- source, target, and local verification concurrency.
+
+Updating criteria clears discovery and every downstream artifact. Copilot asks for confirmation before applying the change.
+
+## Run workflow stages
+
+The run tool accepts three user-facing operations.
+
+### `discovery`
+
+Queries both SAP systems, persists their inventories, and automatically compares inventory presence locally.
+
+```text
+Run discovery for the demo comparison.
+```
+
+It does not automatically continue into source download or assisted apply unless you explicitly request those stages too.
+
+### `existenceComparison`
+
+Retries or rebuilds only the local inventory comparison from persisted discovery inventories. It does not query SAP again.
+
+```text
+Retry the inventory comparison without rerunning discovery.
+```
+
+### `sourceComparison`
+
+Performs source selection, verifies reusable snapshots, downloads missing source and target snapshots, then compares them locally.
+
+Omit object keys to select all comparable objects or resume the saved selection:
+
+```text
+Resume source comparison using the existing selection.
+```
+
+Supply exact keys to replace the selection:
+
+```text
+Compare only R3TR:CLAS:ZCL_EXAMPLE.
+```
+
+Object keys must come from the existence-comparison artifact. Source-only, target-only, empty, and excluded `DEVC` selections are rejected.
+
+Optional concurrency values:
+
+- `sourceConcurrency`: 1-10 SAP downloads from source;
+- `targetConcurrency`: 1-10 SAP downloads from target;
+- `verificationConcurrency`: 1-128 local verification tasks.
+
+## Read workflow data efficiently
+
+`abapfs_get_repository_workflow` supports five response sections:
+
+- `state` — complete workflow state or one requested step;
+- `criteria` — persisted scope and concurrency;
+- `summaries` — compact counts for completed stages;
+- `artifact` — one bounded result page;
+- `diff` — a bounded raw or ABAPLint-formatted diff for one repository key.
+
+If no section is requested, the tool returns state only. Ask for the smallest useful response:
+
+```text
+Show only the source-comparison summary.
+```
+
+```text
+Read the sourceDownload step status and last error.
+```
+
+Available artifacts:
+
+- `sourceDiscovery`
+- `targetDiscovery`
+- `existenceComparison`
+- `sourceComparison`
+- `assistedApplyPlan`
+
+Artifact reads accept `offset` and `limit`, with a maximum page size of 200. They can be filtered by status, object name, object type, and package. Object-name filtering supports `*` and `?`.
+
+Diff reads require `objectKey`. Set `representation` to `raw` or `formatted`, optionally select one
+changed `filePath`, and bound the response with `maxFiles` and `maxChars`. Formatted is the default.
+
+Examples:
+
+```text
+Show the first 50 source-only classes from the existence comparison.
+```
+
+```text
+Show source differences for objects matching ZCL_EXAMPLE*.
+```
+
+```text
+Read the formatted diff for R3TR:CLAS:ZCL_EXAMPLE, limited to three files.
+```
+
+## Assisted apply
+
+Ask Copilot to prepare a plan only after source comparison:
+
+```text
+Prepare an assisted-apply plan for the demo comparison using formatted differences.
+```
+
+The tool accepts `comparisonBasis: raw | formatted`; formatted is the default. The basis determines
+which objects and resource paths are relevant, while staging and stale checks always use raw
+snapshots. The tool returns ready and blocked counts and opens the webview for review. It does not
+stage or change SAP code.
+
+Only you can:
+
+- click **Stage in target editor**;
+- review the dirty target editor;
+- save and choose a transport;
+- activate the object and related components.
+
+See [Assisted Apply](#assisted-apply) for all safeguards and stale-plan checks.
+
+## Pausing and resuming with Copilot
+
+When you ask Copilot to continue an existing workflow, it reuses persisted work:
+
+- discovery continues without re-saving criteria;
+- a failed inventory comparison can be retried without querying SAP again;
+- source comparison resumes with the saved selection and reusable snapshots;
+- completed stages can be inspected without rerunning them.
+
+If you click **Pause** or close the workflow panel while a Copilot-run operation is active, its
+result records `outcome: paused-by-user`, `pausedByUser: true`, a `pauseReason`, and the exact
+current step state. Closing the panel is an intentional safety stop. Copilot must report that you
+stopped the operation and must not restart it without a new request.
+
+If downloads or comparisons finish with incomplete objects, the tool returns `outcome: partial`
+and must not report clean completion or retry automatically. Ask Copilot to explain the failures,
+then explicitly request a retry when appropriate; verified successful snapshots are reused.
+
+If a step fails, ask Copilot to read that step's state and report `lastError` before resetting anything.
+
+## Safety boundaries
+
+Repository Comparison tools keep these actions outside Copilot's control:
+
+- creating a missing target object from a source-only result;
+- clicking **Stage in target editor**;
+- saving staged content or choosing a transport;
+- activating the object or related components.
+
+Criteria changes and expensive stages require explicit confirmation. Discovery, comparison, and plan preparation do not change SAP objects.
+
+
+# Assisted Apply
+
+Assisted apply has two modes. Manual mode places one explicitly chosen source resource in a dirty
+target editor and never saves it. Copilot-assisted mode can save every applicable changed text
+resource for one user-selected table object with an explicitly user-directed transport. It verifies
+inactive SAP source and records the complete attempt. Activation remains separate.
+
+## Prepare the plan
+
+After source comparison completes, choose whether relevance should use **Formatted differences**
+(the default) or **Raw differences**, then choose **Prepare assisted apply**.
+
+Plan preparation reads the persisted comparison and snapshot manifests. It does not contact SAP to change anything.
+
+Each item receives one of these outcomes:
+
+- **Ready** — source differs under the selected basis and all plan checks passed.
+- **No action** — source and target are equal under the selected basis.
+- **Blocked** — one or more safety checks failed.
+
+An item is blocked when, for example:
+
+- either snapshot is incomplete;
+- source and target have different resource-file layouts;
+- the object is generated or classified as standard;
+- source and target object types do not match;
+- formatted comparison was selected but is unavailable;
+- the raw snapshot status is incomplete or failed.
+
+The basis determines relevance only. Staging and stale checks always use the exact raw snapshots.
+
+Source-only objects are not supported by this workflow. Assisted apply does not create missing target objects.
+
+## Required editor settings
+
+Staging is blocked unless:
+
+- ABAP-effective `files.autoSave` is `off`;
+- `chat.saveBeforeSend` is `false`.
+
+The webview explains which setting is unsafe and provides a link to open it. These checks prevent an editor operation or chat message from silently saving staged ABAP content.
+
+## Manual review of one item
+
+For a ready item:
+
+1. **Live source** — open the current source-system resource.
+2. **Live target** — open the current target-system resource.
+3. **Raw diff** or **Formatted diff** — compare the persisted local snapshots.
+4. **Stage in target editor** — replace the target editor's in-memory text with the reviewed source snapshot.
+5. Review the dirty editor.
+6. Save manually and choose or confirm the appropriate transport.
+7. Activate the object and any related components through the normal ABAP FS activation flow.
+
+If several text resources changed, the workflow asks which one to review or stage. Repeat the process for every related component that must be changed together.
+
+!!! danger "Staged does not mean saved"
+    After staging, the target editor is dirty. SAP is not changed until you save through the normal editor flow.
+
+## Stale-plan protection
+
+Immediately before staging, the workflow verifies:
+
+1. the saved source snapshot still matches the plan;
+2. a freshly downloaded target snapshot still matches the target reviewed by the plan;
+3. the target editor has no existing unsaved changes;
+4. the editor safety settings are still valid.
+
+If source or target changed, the old plan is rejected. Rerun source comparison, prepare a new plan, and review the new diff instead of forcing stale content through.
+
+## What remains manual
+
+The workflow deliberately leaves these decisions to you:
+
+- whether to stage each item;
+- whether the complete object is safe to save;
+- which transport to use;
+- when and how related objects should be activated;
+- how to resolve syntax, dependency, or activation errors.
+
+In manual mode, Copilot cannot click **Stage**, save the target editor, choose a transport, or
+claim that synchronization succeeded.
+
+## Copilot-assisted execution
+
+The user explicitly enables Copilot-assisted mode, saves the exact eligible object selection, and
+retains ownership of the transport decision. For one selected object, Copilot:
+
+1. reviews a bounded diff and records `as-is`, `skip`, or `needs-human` with a reason;
+2. checks current target transport status and obtains the user's exact transport direction;
+3. invokes the singular repository apply tool;
+4. receives one persisted attempt ID and per-resource save/verification results;
+5. separately activates the exact related URL set;
+6. records activation success or failure against that attempt.
+
+The apply tool processes every applicable changed text resource belonging to that table row. A
+new request created for the first resource is reused as the existing request for later resources.
+It stops on the first unknown or failed resource and reports the object as partial when earlier
+resources succeeded.
+
+Each row shows attempt count, latest stage/status, actual apply transport, time, and error. Use
+**History** to inspect every persisted lifecycle event, including hashes, intent IDs, resource
+paths, transport details, verification, activation URLs, timestamps, and failures. Successful
+activation recording marks the object done; failures leave it pending.
+
+
+# Repository Comparison Technical Reference
+
+## Persistence and lifecycle
+
+Workflows are stored outside the current workspace by default:
+
+```text
+~/.abapfs/repository-workflows/
+```
+
+Set `abapfs.repositoryWorkflows.root` to use another folder. ABAP FS never automatically archives or deletes workflows.
+
+Each workflow has an isolated folder containing:
+
+```text
+workflow.json
+criteria.json
+events.jsonl
+logs/
+discovery/
+comparison/
+sources/
+assisted-apply/
+history/
+exports/
+```
+
+`history/assisted-apply-execution.jsonl` records every SAP write, verification, and activation
+attempt. Re-running discovery, comparison, or the assisted-apply plan clears the other derived
+folders but keeps this history; only deleting the workflow removes it.
+
+The folder contains repository metadata and downloaded source snapshots. Treat it as sensitive development data, secure it appropriately, and do not commit it to source control.
+
+Workflow actions:
+
+- **Duplicate** creates a new workflow with the same systems and criteria, but no discovery or comparison artifacts.
+- **Archive** moves the complete workflow folder under the configured root's `archive` folder.
+- **Delete** permanently removes the workflow and all local artifacts.
+
+Archive, delete, and other workflow steps are rejected while a workflow is running, still
+stopping, or has a Copilot-assisted apply in progress. Concurrent applies for different objects
+share one run lock, which is released when the last one finishes. Closing the
+workflow panel requests a safe pause; the operation owns its lock until in-flight work reaches a
+cancellation checkpoint and persisted state is consistent.
+
+If VS Code closes while a workflow is running, it is marked `interrupted` when the extension starts again. Persisted checkpoints and complete snapshots remain available for resume.
+
+## Settings
+
+| Setting | Default | Purpose |
+|---|---:|---|
+| `abapfs.repositoryWorkflows.root` | Empty | Storage folder; empty uses `~/.abapfs/repository-workflows` |
+| `abapfs.repositoryWorkflows.defaultConcurrency` | `5` | Global default used to initialize both side values for new workflows, from 1 to 10 |
+
+The webview stores per-workflow source download, target download, and local verification concurrency in `criteria.json`.
+
+## Criteria rules
+
+- At least one object-name pattern or package pattern is required.
+- Only one include object-name pattern is supported.
+- Package patterns `*` and `/*` are rejected.
+- `*` matches any characters; `?` matches one character.
+- Name and package criteria are combined with AND.
+- Exclude-name patterns are applied after inclusion.
+- Object type, namespace, and author values are exact, case-insensitive matches.
+- Creation dates are inclusive `YYYYMMDD` values.
+- Deleted, generated, and `$TMP` objects are excluded unless explicitly included.
+
+With **Include subpackages** off, package patterns are sent directly in a scoped TADIR query. With it on, the package hierarchy is read first and package queries are split into batches that fit the ADT SQL-length limit.
+
+Supported types include programs and includes, classes, interfaces, function groups, Dictionary and CDS objects, RAP behavior and service objects, message classes, transactions, enhancements and BAdIs, transformations, number ranges, authorization objects, package interfaces, ICF services, Web Dynpro components, proxies, and job definitions.
+
+## Inventory comparison
+
+Discovery creates one inventory per side. Existence comparison builds the sorted union of their repository keys:
+
+```text
+PGMID:OBJECT_TYPE:OBJECT_NAME
+```
+
+It assigns `both`, `source-only`, `target-only`, or `error`.
+
+The comparison is local and normally fast. It runs automatically after successful discovery. Running it explicitly is useful only to retry or rebuild the local phase from saved inventories.
+
+## Selection and filters
+
+Only `both` rows can be source-compared. `DEVC` package containers are additionally excluded because snapshotting a container can recursively duplicate work represented by individual objects.
+
+Header filters support:
+
+- prefix matching by default;
+- exact matching when the filter ends with a space;
+- `*` and `?` wildcards.
+
+**Select filtered** and **Clear filtered** operate on all rows matching the active filters, not only the rows currently visible in the virtual table.
+
+## Snapshot verification and download
+
+Each selected object gets a source and target snapshot with:
+
+- repository metadata;
+- file paths and byte counts;
+- raw and normalized SHA-256 hashes;
+- completion status and download failures.
+
+Resume has two separate phases:
+
+1. verify all saved source and target snapshots against their manifests;
+2. download snapshots that are missing, partial, failed, or locally changed.
+
+Verification concurrency is local-only, defaults to 32, and can be set from 1 to 128. Source and target download concurrency are separate values from 1 to 10 and control SAP/network load.
+
+Progress is persisted at most every 500 milliseconds, with forced updates at pause, phase changes, and completion.
+
+An attempted object download may end as `partial` or `failed`. The aggregate workflow remains
+`partial`, successful comparison rows stay available, and assisted apply can classify them while
+blocking incomplete rows individually. **Retry incomplete objects** retries incomplete snapshots
+after verifying reusable complete snapshots.
+
+## Source comparison
+
+Snapshot comparison checks:
+
+- raw aggregate hashes;
+- ABAPLint-formatted aggregate hashes;
+- raw and formatted added, removed, and changed resource paths;
+- raw and formatted source/target line totals, additions, removals, and replacements.
+
+Raw files are the exact downloaded snapshots and remain authoritative for assisted apply. Formatted
+files are local sidecars produced with one fixed ABAPLint configuration. They normalize ABAP case
+and layout for comparison without replacing the raw source. Non-ABAP resources are copied
+unchanged. A formatting failure is reported separately and does not remove the raw comparison.
+
+Line counts are textual and should not be treated as proof of semantic ABAP changes.
+
+## Invalidation rules
+
+| Action | Invalidated data |
+|---|---|
+| Save criteria | Discovery and every downstream artifact |
+| Rerun completed discovery | Inventory comparison, selection, snapshots, source comparison, assisted-apply plan |
+| Explicitly rebuild inventory comparison | Selection, snapshots, source comparison, assisted-apply plan |
+| Save a new source selection | Deselected snapshots, source comparison, assisted-apply plan; retained snapshots remain reusable |
+| Change concurrency only | Nothing; values are saved for the next start or resume |
+| Refresh assisted-apply plan | The previous plan only |
+
+## Exports
+
+The webview exports these outputs:
+
+- source inventory;
+- target inventory;
+- inventory comparison;
+- source comparison.
+
+The inventory-comparison export places **Selected** first and marks the webview's current
+source-comparison selection with `X`. Users can edit that column and import the XLSX or CSV to
+replace the checks in the webview. Import validates every marked repository key against the
+current comparison and ignores rows that are not source-comparable.
+
+XLSX is used while the result fits Excel's row limit. Larger results are offered as CSV. Exported inventories and comparisons may contain object names, packages, authors, system metadata, and source hashes; handle them as sensitive system information.
+
+## Copilot tools
+
+Repository workflows are also available to Copilot:
+
+See [Repository Comparison with Copilot](#repository-comparison-with-copilot) for prompts, stage semantics, bounded artifact reads, and safety guidance.
+
+| Tool | Purpose |
+|---|---|
+| `abapfs_list_repository_workflows` | List workflow IDs and compact status |
+| `abapfs_get_repository_workflow` | Read state, criteria, summaries, one paged artifact, or one bounded raw/formatted object diff |
+| `abapfs_create_repository_workflow` | Create a workflow for two connected systems |
+| `abapfs_update_repository_workflow_criteria` | Update scope and invalidate derived results |
+| `abapfs_run_repository_workflow_step` | Run discovery, retry inventory comparison, or run combined source comparison |
+| `abapfs_open_repository_workflow` | Open or focus the webview |
+| `abapfs_prepare_repository_assisted_apply` | Prepare a non-mutating assisted-apply plan |
+
+Artifact reads are limited to 200 rows per request and can be filtered by status, object name,
+object type, and package. Object-name filtering supports `*` and `?`. Per-object diff reads are
+bounded to at most 10 files and 100,000 patch characters.
+
+Workflow-changing tools open or focus the webview so progress and results remain visible. Read-only inspection tools do not.
+
+## Limits and safety boundaries
+
+- Source-only objects cannot be created on the target.
+- Packages cannot be selected for source comparison.
+- Assisted apply cannot add or remove resource files.
+- Generated and standard objects are blocked from assisted apply.
+- Staging supports reviewed text resources only.
+- There is no bulk stage, automatic save, automatic transport choice, or automatic activation.
+
+
+# Repository Usage Analysis
+
+Repository Usage Analysis helps you review which ABAP repository objects have evidence of use and which still need investigation. It combines an object inventory, workload and job evidence, and relationships between objects in one saved analysis.
+
+Use it to prepare a custom-code review, focus an application cleanup discussion, assess the coverage of available usage extracts, or produce a review list for application owners.
+
+It is a read-only analysis. It does not change, activate, transport, or delete SAP objects.
+
+## What the results mean
+
+| Status | Meaning |
+|---|---|
+| **Used** | The analysis found direct usage evidence, an included released/scheduled job, a relationship from another Used object, or a manual Used decision. Read the Reasons column to distinguish them. |
+| **Unclear** | The available evidence has not established usage, or a manual decision explicitly sets the object Unclear. The object might be unused, outside the period covered by your extracts, dynamically called, ambiguous, or affected by an incomplete lookup. |
+
+!!! warning "Unclear is not approval to delete"
+    Missing usage evidence does not prove that an object is unused. Review data retention, infrequent business processes, unresolved issues, dynamic calls, and application-owner knowledge before making a retirement decision.
+
+## How it works
+
+The panel has four stages:
+
+1. **Discovery** lists the objects in your package scope, including individual function modules when their ownership data is available.
+2. **ST03N** matches manually uploaded transaction/report and RFC server names to the repository.
+3. **Jobs** adds programs found in job history and, optionally, released or scheduled jobs.
+4. **Dependencies** follows relationships from Used objects to identify more objects needed by them.
+
+Discovery comes first. ST03N and Jobs can run in either order; you can use either or both. Dependencies can start from a usable usage match in a completed or partial ST03N/Jobs stage, or from manually marked Used objects. After manual changes, recalculation is also available when all starting points have been cleared.
+
+Export the inventory, edit its **Selected** column, and choose **Upload usage changes** to record application-owner decisions. Manual Used/Unclear decisions persist and take precedence over collected evidence and dependency propagation. See [Review and export results](#review-and-export-repository-usage-results) for the upload rules.
+
+The analysis keeps separate reasons from the different evidence sources. A repository key includes the program ID, object type, and object name, so objects sharing a name remain separate inventory rows.
+
+## Open the feature
+
+Open the Command Palette (`Ctrl+Shift+P`) and run:
+
+**ABAP FS: Repository Usage Analysis**
+
+Choose **Create analysis**, enter a name, and start with Discovery. Use the saved-analysis list or selector to return to an existing review. Each stage has a **Guide** button with its data preparation and control instructions.
+
+No AI setup is required to run the analysis.
+
+## Choose the right systems
+
+You do not have to connect production itself. You can upload production exports and use a matching production copy for repository matching and dependency checks.
+
+| System | Purpose |
+|---|---|
+| **Repository system** | Connected Discovery and lookup of transaction/program and function-module ownership information. It must be connected when processing ST03N or Jobs, even when those inputs are uploaded. |
+| **Job system** | Supplies job history when Jobs uses **Connected system**. Its job history must represent the workload you are reviewing. |
+| **Dependency system** | Supplies code relationships and where-used results. Its objects and code should match the landscape under review. |
+
+A QA system with matching code can be useful for dependency checks, but its own job history is not production usage history. Check both code alignment and evidence provenance before interpreting results.
+
+## Saved analyses and data handling
+
+Analyses and uploaded files are stored locally under `.abapfs/repository-usage` in your home directory. Systems, scope, progress, evidence, manual usage decisions, cached checks, and table choices are saved so you can continue later.
+
+Exports are separate review files. Deleting a saved analysis removes its local data, not SAP objects or exports you saved elsewhere. Treat uploads, saved analyses, and exports as SAP business/development data and apply your organization's access and retention rules.
+
+## Where to go next
+
+- [Run an analysis](#run-a-repository-usage-analysis): choose a scope, process evidence, and continue an existing review.
+- [Prepare input data](#prepare-repository-usage-input-data): file requirements, ST03N profiles, and job extracts.
+- [Run dependency checks](#run-repository-usage-dependency-checks): passes, cache choices, selective retry, and progress.
+- [Review and export results](#review-and-export-repository-usage-results): inventory filters, Issues, dates, and follow-up investigation.
+
+# Run a Repository Usage Analysis
+
+This workflow follows the four stages in **ABAP FS: Repository Usage Analysis**. Open a stage's **Guide** for detailed extraction instructions while you work.
+
+## 1. Create or open an analysis
+
+Run the command from the Command Palette and choose **Create analysis**, or open a saved analysis. Give each review a name that identifies its scope or review period.
+
+You can keep separate analyses for different application scopes or review exercises. Choose the correct saved analysis before changing inputs or exporting results.
+
+## 2. Discover the inventory
+
+Choose one Discovery source:
+
+- **Connected system**: select **Repository system**, enter package patterns such as `ZSALES, ZFINANCE*`, and decide whether to **Include subpackages**.
+- **Uploaded files**: add a TADIR extract for your scope and, where needed, an ENLFDIR extract for individual function modules.
+
+Click **Discover / Resume**. Objects appear as Discovery progresses and initially remain Unclear. Listing an object does not itself establish that it is used.
+
+Use a specific package scope. Do not enter unrestricted `*` or `/*` patterns. For uploaded discovery, filter the TADIR extract before uploading; its contents define the scope.
+
+Individual FMs inherit the package of their discovered function group. If their ownership extract is missing, the group can still appear without its individual FM rows.
+
+See [Prepare input data](#prepare-repository-usage-input-data) for the upload fields and file rules.
+
+## 3. Add usage evidence
+
+Use ST03N, Jobs, or both. You can process them independently after Discovery.
+
+### ST03N
+
+1. Export the relevant profiles manually from the system whose workload you are reviewing.
+2. Prepare one-column files using the **Download template** buttons.
+3. Optionally enter a **Period label** before adding the files.
+4. Upload each file under its matching profile and choose **Process / Resume ST03N**.
+
+ST03N is always an upload stage. Connecting the workload system does not make this stage collect its profiles automatically.
+
+### Jobs
+
+Choose **Uploaded extracts** to provide TBTCO headers and TBTCP steps, or **Connected system** to select a job system and actual-start-date range.
+
+Select **Consider released jobs** and/or **Consider scheduled jobs** when you want to include planned jobs as evidence. These choices are useful when short history retention would otherwise hide an infrequently run program. They do not prove execution.
+
+Choose **Process / Resume Jobs**. Both evidence stages need a connected Repository system for matching, regardless of how their input data was obtained.
+
+### Manual review decisions
+
+After Discovery, you can also export the inventory, edit **Selected** (`X` for Used or `clear` for Unclear), and choose **Upload usage changes**. Blank and informational cells leave decisions unchanged. These locally saved decisions take precedence over collected evidence. Manual Used objects can supply dependency starting points without ST03N or Jobs. See [Review and export results](#review-and-export-repository-usage-results) for validation, precedence, and reversal rules.
+
+## 4. Follow dependencies
+
+Choose **Dependency system**, leave the default concurrency unless you need to adjust SAP load, and select **Analyse / Resume**.
+
+For a first run or after adding more usage evidence, leave both cache checkboxes clear. Successful cached checks are reused, failed checks can be retried, and newly needed relationships are read.
+
+Use [Run dependency checks](#run-repository-usage-dependency-checks) to choose between normal processing, selective retry, and a full cache refresh.
+
+## 5. Review the results and issues
+
+Use the **Inventory** tab to inspect Used/Unclear status and reasons. Use the **Issues** tab for unresolved input matches and failed collection checks. Each tab has independent filters and XLSX/CSV export controls.
+
+A partial stage can still contain useful completed results. Review its issues rather than assuming every input file or object failed. Resolve the cause and rerun the appropriate stage before drawing conclusions about remaining Unclear objects.
+
+You can send an XLSX/CSV export to application owners, then upload their Selected-column decisions back into the same analysis. Rerun Dependencies after actual changes; old calculation progress is invalidated, but observations and relationship caches are kept.
+
+See [Review and export results](#review-and-export-repository-usage-results) for dates, filtering examples, spreadsheet review rules, and suggested review steps.
+
+## Pause and continue
+
+Choose **Pause**, or close the panel, to stop an active operation. An in-flight SAP request may need to finish before the pause completes.
+
+Open the saved analysis and use that stage's **Resume** action. Completed work is retained. An interrupted or partially completed review can still be inspected and exported, but its gaps matter when interpreting the results.
+
+## Add more evidence later
+
+1. Reset only the evidence stage whose processed file list needs to change: ST03N or Jobs.
+2. Keep the existing files you still want, remove unwanted files, and add the new extracts.
+3. Reprocess that stage. Its own previous evidence is replaced; the other evidence stage is kept.
+4. Run Dependencies normally, with both cache checkboxes clear, to reassess all current evidence and obtain newly needed relationships.
+
+ST03N/Jobs resets preserve dependency caches and relationships. You do not need a full dependency refresh merely because you have more usage evidence from the same code landscape.
+
+Removing a processed input file resets the evidence for its entire stage, not only that file's contribution. Reprocess the retained files afterward.
+
+## Know what Reset clears
+
+| Action | Cleared | Kept |
+|---|---|---|
+| **Reset Discovery** | Inventory, usage evidence, manual decisions, dependency relationships, checks, and progress | Uploaded files, ready to process again |
+| **Reset ST03N** | ST03N evidence and dependency-pass progress | Inventory, job evidence, manual decisions, uploaded files, dependency caches and relationships |
+| **Reset Jobs** | Job evidence and dependency-pass progress | Inventory, ST03N evidence, manual decisions, uploaded files, dependency caches and relationships |
+| **Reset Dependencies** | Dependency lookups, their relationships, and pass progress | Inventory, manual decisions, ST03N/job evidence and their ownership/matching information |
+
+Reset Discovery before changing its repository system, package scope, or source after an inventory has been established. Reset Jobs before changing its completed source between uploads and a connected system.
+
+Changing a released/scheduled-job checkbox after processing asks for confirmation and resets job evidence and progress. Reprocess Jobs with the new selection, then run Dependencies again as needed.
+
+Changing **Dependency system** clears that system's previous dependency cache after confirmation. Use a fresh cache when code or the system copy has changed.
+
+# Prepare Repository Usage Input Data
+
+The analysis is only as complete as its inventory, matching system, and usage evidence. Choose exports from the right system and retain enough periods to cover the business processes you want to review.
+
+The **Guide** button in each stage provides the extraction steps next to the upload controls.
+
+## General file rules
+
+- Use the matching **Download template** and save as XLSX or CSV.
+- Keep the header in the first populated row. Do not add a report title above it.
+- An XLSX file must contain exactly one populated worksheet; other sheets must be empty.
+- Use plain cell values, not formulas or rich-text cells. Do not leave blank or duplicate column headings.
+- Heading matching ignores capitalization, spaces, and underscores. Column order does not matter for multi-column templates.
+- You can add several files for the same category, such as one file for each month.
+
+For ST03N, the one-column rule is stricter: extra columns are rejected. Downloaded SAP spreadsheets often contain descriptions and totals that must be removed before upload.
+
+## Discovery extracts
+
+For **Uploaded files** in Discovery, prepare these exports from one consistent repository system:
+
+| Upload | Fields | Purpose |
+|---|---|---|
+| **TADIR objects** | `PGMID`, `OBJECT`, `OBJ_NAME`, `DEVCLASS` | Defines the object inventory and package scope |
+| **ENLFDIR function modules** | `AREA`, `FUNCNAME` | Adds individual FMs belonging to discovered function groups |
+
+Filter TADIR to your intended scope before exporting. Package patterns in the connected-source controls do not filter an uploaded object list.
+
+ENLFDIR is optional, but omitting it leaves the function groups without their individual FM rows. The analysis matches `AREA` to the function-group name and assigns the group's package to each FM.
+
+Uploaded Discovery does not require a live connection. Processing ST03N or Jobs afterward still requires a connected **Repository system** containing matching objects and mappings.
+
+## ST03N extracts
+
+ST03N collection is manual, including for connected systems. Choose the workload period and relevant instances in SAP, then prepare separate lists:
+
+| SAP profile | Upload category | Values |
+|---|---|---|
+| Transaction Profile | **Transaction profile** | Transaction codes and report names |
+| RFC Server Profile, Function Module tab | **RFC server: Function Module** | Function-module names |
+| RFC Server Profile, Transaction tab | **RFC server: Transaction** | Transaction names shown by that tab |
+
+!!! warning "Use RFC Server, not RFC Client"
+    RFC Client Profile can describe calls to another SAP system. A same-name function module in the reviewed system is not proof of local execution.
+
+Every ST03N file must contain exactly one column headed `ObjectName`. `Object Name` and `OBJECT_NAME` are accepted equivalents. `Transaction` or `Function Module` is not an alternative heading.
+
+| ObjectName |
+|---|
+| ZSALES |
+| ZSALES_DAILY_REPORT |
+| ZMONTH_END_REPORT |
+
+Paste one name per row. Do not include totals, descriptions, or additional columns. For Transaction Profile, check the task-type selection; dialog-only data can omit other activity.
+
+Enter **Period label (optional)** before uploading if you want to record a description such as `January to March 2026`. It is stored with those files. It does not filter rows or establish a precise last-used date.
+
+Short retention limits what the extracts can establish. An object absent from three months of workload might still be part of a quarterly or annual process.
+
+## Job extracts
+
+### Choose the source
+
+**Connected system** reads job programs from the chosen **Job system**. **From** and **Through** are inclusive actual-start dates, not creation or scheduling dates.
+
+**Uploaded extracts** requires separate TBTCO and TBTCP files. You do not need to join them in Excel.
+
+| Upload | Fields | Notes |
+|---|---|---|
+| **TBTCO headers** | `JOBNAME`, `JOBCOUNT`, `STRTDATE`, `STRTTIME`, `STATUS` | Job identity is required. Actual start date is needed for statuses other than included released/scheduled jobs. Start time is optional. Status is needed to recognize released/scheduled jobs. |
+| **TBTCP steps** | `JOBNAME`, `JOBCOUNT`, `STEPCOUNT`, `PROGNAME` | Job identity and ABAP program are required. Step count is recommended. |
+
+Match both job name and job count. The same job name can have many occurrences; matching the name alone is not sufficient. Numeric job counts and missing leading zeros are handled during import.
+
+Keep all relevant ABAP steps, including failed/cancelled runs. External-command-only steps do not provide an ABAP program for this analysis.
+
+### Include released or scheduled jobs
+
+Both job sources offer two independent checkboxes, unchecked by default:
+
+| Option | SAP status | Effect |
+|---|---|---|
+| **Consider released jobs** | `S` | Includes jobs released and waiting for their start condition |
+| **Consider scheduled jobs** | `P` | Includes scheduled/planned jobs not yet released |
+
+These statuses can count as planned usage even without a valid actual start date. They are useful for monthly jobs whose previous run has already disappeared from retained history. They do not prove that the job executed or will execute successfully.
+
+In connected mode, included released/scheduled jobs are not restricted by the actual-start-date range. For uploads, export their TBTCO headers with status `S` and/or `P` **without a STRTDATE restriction**, and include their matching TBTCP steps. You can add these as extra files alongside the actual-run extracts.
+
+Uploaded files are evaluated locally. A checkbox cannot recover a job omitted from the export. For other statuses, blank, zero, or invalid start dates are reported as issues rather than treated as execution evidence.
+
+## Keep evidence consistent
+
+Use job headers and steps from the same system. Use a matching Repository system for name resolution and a matching Dependency system for relationships. Retain the origin and extraction period in your review records so other reviewers understand what the results cover.
+
+Continue with [Run an analysis](#run-a-repository-usage-analysis), then [Review and export results](#review-and-export-repository-usage-results).
+
+# Run Repository Usage Dependency Checks
+
+Dependencies extends the usage evidence by following relationships between repository objects. It answers a different question from workload collection: which additional objects are needed by code already considered Used?
+
+Finish Discovery, then process ST03N or Jobs or [upload manual Used decisions](#review-and-export-repository-usage-results). **Analyse / Resume** becomes available with a usable usage match from a completed or partial evidence stage, a manual Used object, or pending recalculation after manual changes. Clearing all starting points does not prevent that recalculation.
+
+## How usage spreads
+
+Suppose a Used report calls a class, and the class uses a table. Dependency checks can establish the class and table as Used even when neither appears by name in your workload exports.
+
+The direction matters. A reference from object A to object B can establish B as Used when A is Used. Knowing B is Used does not, by itself, establish every caller of B as Used.
+
+Where-used and object relations contribute relationships where supported by the selected SAP system. The analysis chooses the available capabilities; you do not have to select an API.
+
+Some dynamically constructed calls and special activation/binding mechanisms might not be represented. An empty lookup does not prove the object is unused. Listing an object in Discovery also does not guarantee that its relationships can be read on that system.
+
+Manual decisions take precedence over collected evidence and relationships. A manually Used object is a starting point; a manually Unclear object cannot become Used or propagate usage onward. After uploading changes, a fresh calculation rebuilds derived usage while retaining cached relationships. A data element used only by a cleared report becomes Unclear unless independently supported. See [Upload usage decisions](#review-and-export-repository-usage-results) for the spreadsheet rules.
+
+## Choose the system and load
+
+Select a connected **Dependency system** with objects and code matching the review. A recent production copy can be suitable even when the usage files came from production.
+
+**Concurrent SAP checks** controls the number of simultaneous lookups. Its default is `5`, with an allowed range of 1 to 20. Reduce it to lower SAP load or investigate slow requests. Increasing it does not change the evidence rules.
+
+## Choose a processing mode
+
+| Mode | SAP lookups | Existing results |
+|---|---|---|
+| Both checkboxes clear | Reuses successful checks, retries failures, and reads newly needed relationships | Retained and reassessed against current usage evidence |
+| **Only process failed/empty refs** | Retries previously recorded failures or empty lookups only | Other checks and existing relationships are retained |
+| **Refresh dependency cache** | Reads dependency information again after confirmation | Previous dependency cache and collected relationships are cleared; direct ST03N/job evidence remains |
+
+### Normal processing
+
+Use a normal run for the first dependency check and after adding ST03N/job evidence or changing manual decisions in the same code landscape. A newly Used object may need a relationship that has never been collected. Normal processing can obtain it without repeating successful cached lookups.
+
+### Selective retry
+
+Use **Only process failed/empty refs** to revisit missing or unsuccessful results while preserving the rest of the review. Empty means the earlier lookup returned no retained relationships; an empty result is not necessarily an error.
+
+The retry list is chosen when you start. Each selected check is retried once during that run, even if it is still empty or unsuccessful. Other cached relationships remain available for reassessing usage through subsequent passes.
+
+This mode does not request newly needed lookups that were never checked before. If you also need those relationships, follow with a normal run.
+
+If no matching checks exist, an OK-only notification appears and no run starts.
+
+### Full refresh
+
+Use **Refresh dependency cache** when code has changed or the dependency system has been refreshed from a different source. It deliberately discards dependency lookup results so SAP is queried again.
+
+Selecting a different Dependency system also clears the previous system's dependency cache after confirmation. Do not reuse relationships from an unrelated or differently versioned system as if they described the current code.
+
+Full refresh and selective retry are mutually exclusive. Their checkboxes automatically clear when a run starts because they are one-run requests. The chosen processing mode remains part of the active run; an unchecked box after starting does not cancel it.
+
+## Understand the passes and counters
+
+Each pass checks the selected relationships and reassesses the Used set. More Used objects can lead to another pass. Processing ends when a pass finds no further Used objects.
+
+| Display | Meaning |
+|---|---|
+| **Pass** | The current round of dependency reassessment |
+| **Checks** | Lookups in that pass, not unique inventory objects. Where-used and outgoing relationships are separate checks. |
+| **Used / Unclear** | Inventory counts from the latest reassessment; they update at pass boundaries |
+| **Cached checks reused** | Checks reused in the current pass, not the total cache stored for the analysis |
+| **Failed this pass** | Unsuccessful lookups in the current pass |
+| **Pass history** | The number of additional Used objects found in each completed pass |
+
+For selective retry, the check total is the saved retry-list size. It can differ from both the total inventory and the Unclear count. A zero reused-cache counter does not mean other cached relationships were deleted.
+
+## Pause, resume, and handle issues
+
+Choose **Pause**, or close the panel. In-flight requests can take time to settle. Resume continues saved progress, including a selective run's retry list and completed attempts.
+
+Open **Issues** to filter failed lookups by source, object, type, or message. Export a filtered XLSX/CSV review list if several objects share the same cause. Resolve connection, authorization, missing-object, or system-alignment problems before retrying.
+
+A successful retry removes its error row. A failed lookup does not erase independent evidence that already established an object as Used. A partial run keeps its successful results but still has review gaps.
+
+## Change evidence without discarding the cache
+
+Resetting or reprocessing ST03N/Jobs preserves dependency caches and relationships, but clears the old pass checkpoint. A normal dependency run then reassesses the current evidence and fetches only newly needed or unsuccessful checks.
+
+Manual decisions survive ST03N/Jobs reprocessing, dependency-cache refresh, and Dependency system changes. **Reset** in Dependencies clears the dependency lookup cache and collected relationships while keeping Discovery, direct evidence, and manual decisions. Reset Discovery clears the manual decisions with the inventory. See [Run an analysis](#run-a-repository-usage-analysis) for the full reset table, or [Review and export results](#review-and-export-repository-usage-results) for interpreting the outcome.
+
+# Review and Export Repository Usage Results
+
+Use the Inventory and Issues tabs together. Inventory shows the usage decision and its evidence. Issues shows input or lookup gaps that can affect that decision.
+
+## Read the Inventory tab
+
+| Column | What it tells you |
+|---|---|
+| **Object / Type / Package** | The discovered object identity and ownership scope |
+| **Function group** | The owner of an individual function module |
+| **Status** | Used or Unclear under the current evidence and any manual decision |
+| **Reasons** | Manual decisions, independent observations and relationships supporting the result, or an ambiguous match requiring review |
+| **Latest observed** | Latest available valid actual job-start date associated with the object |
+| **Observation periods** | Labels saved with uploaded workload files; not calculated execution dates |
+
+Objects with the same name but different types are separate rows. A transaction-profile name that matches a discovered transaction and another discovered type is ambiguous; that observation does not mark either Used. A uniquely discovered transaction can count without an identifiable underlying program. Independent evidence may still establish usage for an ambiguous object.
+
+A used FM marks its own row and its owning function group Used, not all sibling FMs. Likewise, a relationship from a Used object establishes a dependency's use, not the use of every caller of that dependency.
+
+An included released/scheduled job is planned-usage evidence. Read its reason rather than interpreting Used as proof of a successful execution.
+
+## Interpret dates carefully
+
+ST03N period labels describe the extracts you supplied. They do not establish an exact last-used date. Released/scheduled evidence with no valid actual start date also leaves Latest observed blank unless other direct evidence supplies a date.
+
+Dependency propagation does not copy a caller's observed date to every object it uses. A blank date alongside Used can therefore be expected.
+
+## Filter and sort the review list
+
+Choose **All**, **Used**, or **Unclear** in **View**. Add column-header filters to narrow the selected view and click a column heading to sort it.
+
+Header filters match prefixes by default. Add a trailing space for an exact match, or use `*` and `?` wildcards.
+
+| Filter | Example result |
+|---|---|
+| `CL` in Type | Types starting with CL |
+| `CLAS ` in Type | Exactly CLAS |
+| `ZSALES*` in Object | Names starting with ZSALES |
+
+**Showing ... of ...** reports the number of visible rows against the table total. **Clear filters** removes the inventory filters and returns View to All.
+
+Filters and sorting are saved per analysis. The Inventory and Issues tabs keep separate table choices.
+
+## Export inventory
+
+Choose one export scope:
+
+- **All objects** exports the inventory, regardless of current filters.
+- **Filtered objects** exports the rows currently visible under the view and column filters.
+- **Unclear objects** exports all Unclear inventory rows, regardless of current table filters.
+
+Select **XLSX** or **CSV**, choose **Export**, and select a destination. The export starts with **Selected** and includes repository identity, ownership, status, reasons, observed dates, period labels, and **Analysis ID**. Use CSV for a review set that exceeds Excel's worksheet limits.
+
+You can export while work is incomplete, but the file is a snapshot of the results available at that time, not proof the review finished successfully.
+
+## Upload usage decisions from a spreadsheet
+
+1. Export the inventory as XLSX or CSV. All, Filtered, and Unclear exports can be uploaded back.
+2. Edit only **Selected**, the first column. Keep **Repository Key** and **Analysis ID** intact.
+3. Open the same saved analysis and choose **Upload usage changes** beside Export. Pause any active processing first.
+4. Review the upload summary and choose **Run Dependencies**, or run Dependencies later with both cache checkboxes clear. Select a Dependency system first if one has not been saved.
+
+| Selected value | Effect on upload |
+|---|---|
+| `X` | Marks a currently Unclear object Used with reason **Manually marked as used by user**. Already Used objects are left unchanged, without adding a manual override. |
+| `clear` | Sets the object Unclear with reason **Manually set to unclear by user**, even if existing observations or dependencies establish usage. This also records a decision for an already Unclear object. |
+| Blank | Leaves the current decision unchanged; it does not clear a status or remove an override. |
+| `Already marked as used` | Prefilled on Used rows for information only. Leaves the current decision unchanged, even if its status has changed since export. |
+
+Selections ignore case and surrounding spaces. Omitted rows stay unchanged. Editing Status, Reasons, or other descriptive columns does not change the decision or create evidence. All `X` decisions use the current pre-upload statuses, not spreadsheet row order: if you clear a report and put `X` on its already Used dependency in the same upload, that `X` is a no-op. Rerun, then explicitly mark the now-Unclear dependency if you want an independent manual Used decision.
+
+Uploads match the full repository key, not object name alone. Files from another analysis, unknown keys, invalid selections, conflicting duplicate instructions, formulas or rich cells, and multiple populated worksheets are rejected before any decisions are applied. Repeated identical instructions are applied once. Older exports without Selected or Analysis ID must be exported again.
+
+### How manual decisions affect dependencies
+
+Manual decisions are saved separately from the original evidence and take precedence during recalculation:
+
+- **Manually Used** objects stay Used and provide starting points for dependency propagation, even without ST03N or job observations.
+- **Manually Unclear** objects stay Unclear despite observations or references from Used objects, and do not pass usage onward.
+- Other objects are reassessed from current evidence, manual Used starting points, and cached relationships. Clearing the only Used report that references a data element makes that element Unclear unless another Used caller, direct evidence, or a manual Used decision supports it. Orphan dependency cycles do not keep themselves Used.
+
+The original observations and relationship caches are retained. Actual decision changes discard the old dependency checkpoint and show a recalculation reminder, so resuming cannot restore a stale Used set. The reminder clears when dependency calculation finishes; check Issues if the run is partial.
+
+To reverse a manual Unclear decision, upload `X`; to reverse a manual Used decision, upload `clear`. Neither action returns the object to automatic classification. Resetting or reprocessing ST03N, Jobs, or Dependencies retains manual decisions. **Reset Discovery** clears them along with the inventory.
+
+A manual Unclear decision is not proof that the object is unused, and it does not delete its historical evidence or change anything in SAP.
+
+## Investigate the Issues tab
+
+The Issues tab is a separate, filterable table, not a history of every past failure.
+
+| Column | Use it to find |
+|---|---|
+| **Stage** | Discovery, ST03N, Jobs, or Dependencies problems |
+| **Source** | A particular upload category, where-used lookup, or relations check |
+| **Object / Type / Package** | Affected repository objects where that information is available |
+| **File** | The input extract requiring attention |
+| **Issue** | The diagnostic explaining the unresolved match or failed collection |
+
+Some collection messages have no object or file context, so those cells can be blank. Filter the Stage, Source, or Issue text instead.
+
+Use the Issues tab's own **Clear filters**, **All issues / Filtered issues**, format selector, and **Export** controls. XLSX and CSV exports include the structured columns, making it easier to group repeated causes or share a focused list with the responsible team.
+
+### What to do with common issues
+
+| Issue | Suggested action |
+|---|---|
+| Missing or unexpected headings | Use the matching template and the [input-data rules](#prepare-repository-usage-input-data). ST03N requires exactly one ObjectName column. |
+| Unresolved or ambiguous workload name | Check the profile, object type, repository scope, and matching Repository system. Do not assume one same-name object proves usage of another type. |
+| Job header or step cannot be matched | Check that both exports came from the same system and contain matching JOBNAME and JOBCOUNT values. |
+| Missing or invalid job start date | Supply valid actual-run data, or include eligible released/scheduled jobs with their matching status option. |
+| Dependency object cannot be resolved | Check existence and type in the chosen Dependency system. A discovered object can exist in the inventory but be absent or unavailable in that system's lookup. |
+| Authorization, connection, or lookup failure | Resolve the reported cause, then retry normally or use selective retry. |
+
+Successful dependency retries remove their error rows. Input issues are updated as their stage is processed. Saved unresolved ST03N matches are also reassessed while the analysis is idle; resolved matches clear, while ambiguity remains visible. An active run is not silently rewritten to clear diagnostics.
+
+## Understand completion status
+
+- **Complete** means that stage finished without outstanding recorded issues; it does not mean every inventory object became Used.
+- **Partial** means results are available but there are unresolved input or lookup issues. All uploaded files may still have been processed.
+- **Paused / Interrupted** means work can continue from saved progress.
+- **Failed** means the stage stopped with an error that should be reviewed before retrying.
+
+Review the individual issues and evidence coverage, not just the completion label. An error-free, empty where-used result is not proof of non-use.
+
+## Build a defensible review
+
+1. Record the inventory scope, evidence systems, workload periods, and job retention limits.
+2. Review Used reasons, especially planned-job evidence and inferred dependencies.
+3. Resolve broad collection or matching issues before treating the remaining Unclear list as a cleanup candidate list.
+4. Check infrequent, seasonal, dynamic, externally triggered, and specially bound functionality with its owners.
+5. Export the agreed review set and preserve the decision context outside the tool.
+
+The analysis supports investigation. It does not perform deletion or replace your organization's approval and change-management process.
 
 # ABAP Test Cockpit (ATC) Analysis
 
@@ -1920,60 +4209,133 @@ Alternatively, create any file with the `.sapwb` extension, or ask Copilot: *"Cr
 
 **Running cells**
 
-- Run a single cell with the run button or `Shift+Enter`. You are prompted to select a SAP system.
-- **Run All** (`Ctrl+Shift+Enter`) prompts once and uses that system for all SQL cells.
+- Run a single cell with the run button or `Shift+Enter`. If the cell has no system (see *System markers*), you are prompted to select a SAP system.
+- **Run All** (`Ctrl+Shift+Enter`) uses the system markers. It shows the plan once (e.g. *Cells 3-22 -> dev, Cells 24-47 -> qas*) and runs every SQL cell on its system. SQL cells before the first marker use a system you pick once.
+- When a JavaScript cell fails, its error message is shown in the cell output and the following cells are skipped.
+
+**Naming cells**
+
+Click `#n` in a cell's status bar to give it a name (letters, digits and `_`, unique in the workbook). Names are saved in the `.sapwb` file and keep working when cells are inserted, moved or deleted. When you rename a cell, ABAP FS offers to update the references in other cells. The name is also used to label the cell's output when you [export](#exporting-a-workbook), so a short descriptive name makes the exported files easier to read.
 
 **Referencing results between cells**
 
-- In **JavaScript**: access a previous cell's rows via `cells[N].result` (0-indexed, so cell 2 is `cells[1]`).
-- In **ABAP SQL**: interpolate earlier results using `${...}`. Strings are auto-quoted; arrays are auto-joined for `IN` clauses.
+- In **JavaScript**: `cells.<name>.result` (also `cells["name"]`, or `cells[N]` by position: 0-based, counting markdown cells). Write references literally; only the cells you reference are passed to the cell. Each entry also has `.system` (the system an SQL cell ran on), `.index` and `.name`.
+- In **ABAP SQL**: interpolate earlier results with `${cells.<name>.result.FIELD}` (or `${cells[N].result.FIELD}`). Strings are auto-quoted; arrays are auto-joined for `IN` clauses. The path after `.result` must be field names / indexes, e.g. `.ROLE_NAME` or `.rows[0].MATNR` — expressions are not evaluated.
 
 ```sql
--- Use results from cell 2 (index 1) as a filter
+-- params is a JavaScript cell that returns an array with a MATNRS property
 SELECT matnr, werks FROM marc
-  WHERE matnr IN (${cells[1].result.map(r => r.MATNR)})
+  WHERE matnr IN (${cells.params.result.MATNRS})
 ```
+
+**System markers**
+
+System markers belong to ABAP SQL cells: JavaScript and markdown cells do not talk to SAP and have no system. Click the system item in an SQL cell's status bar (or run **SAP Data Workbook: Set System From This Cell…**) and pick an ABAP FS connection: connected systems are listed first, then the cell's current system, then systems that are configured but not connected. That SQL cell and every following SQL cell run on that system until the next marker. The status bar shows `dev ▸` on a marker and `dev (from #2)` on the SQL cells it covers; pick **Remove the system marker** to delete one.
+
+If a marker names a system that is not connected, **Run All** asks which connected system to use instead and updates the marker. **SAP Data Workbook: Show Run Plan** lists every cell with the system it will use.
 
 **Row limits**
 
-Each SQL cell has a configurable row limit (default: 1000). Adjust with **ABAP FS: Set Cell Max Rows**.
+Each SQL cell has a configurable row limit (default: 1000). Click `Rows: 1000` in the cell's status bar or run **SAP Data Workbook: Set Cell Row Limit**.
+
+**Copilot and cell settings**
+
+Copilot's notebook tools edit cell content but cannot see or set a cell's name, system marker or row limit. ABAP FS adds the **abapfs_workbook_cell_settings** tool for that: Copilot creates the cells, then sets every system, row limit and name in one call, so a cross-system workbook is ready for Run All without clicking markers. The tool:
+
+- reads every cell's name, own or inherited system and row limit when called with only the workbook path;
+- accepts only `.sapwb` files, and changes nothing if any requested setting is invalid (unknown cell, duplicate name, a system or row limit on a JavaScript or markdown cell, a row limit outside 1–100,000);
+- saves a system that is not connected, but warns Copilot so it can tell you;
+- applies all changes as one edit (one Undo), and saves the workbook unless it already had unsaved changes.
+
+It is also available to other AI tools through the [MCP server](#mcp-server-for-external-ai-tools).
+
+## Formatted Output
+
+A JavaScript cell can return more than a plain table. The `display` helper is available in every JavaScript cell:
+
+| Helper | Shows | Later cells receive |
+|---|---|---|
+| `display.table(rows, { wrap, highlight, title, limit })` | A table. `wrap` wraps long values; `highlight` colours cells whose whole value is `RED`/`FAIL`/`ERROR`, `YELLOW`/`WARN`, `GREEN`/`PASS`/`OK` or `INFO`; `limit` shows up to 5000 rows | the rows |
+| `display.markdown(text)` | Formatted Markdown | the text |
+| `display.html(html)` | HTML | the HTML |
+| `display.json(value)` | Highlighted JSON | the value |
+| `display.xml(value)` | Highlighted XML (an XML string is pretty-printed; rows/objects are converted) | the value |
+| `display.text(text)` | Plain text | the text |
+| `display.all(a, b, …)` | Several outputs in one cell | the first item with `data`, otherwise the first table |
+
+Pass `{ data: x }` in the options to choose what later cells receive:
+
+```javascript
+// verdict headline + colour-coded summary; later cells read cells.summary.result.log
+return display.all(
+  display.markdown("## RED — 3 differences"),
+  display.table(summary, { wrap: true, highlight: true, data: { summary, log } })
+)
+```
+
+Tables wrap long values by default (setting `abapfs.workbook.tableWrap`). Dates are shown as `YYYY-MM-DD`.
+
+## Exporting a Workbook
+
+Click **Export…** in the workbook toolbar (or run **SAP Data Workbook: Export…**):
+
+1. Tick what to include — any of **Data** (results of the cells that have run; all rows, not only the rows on screen), **Code** (SQL and JavaScript cells) and **Comments** (Markdown cells).
+2. Pick a format: **PDF**, **HTML**, **JSON**, **XML**, **Excel**, **CSV**, **Word** or **Markdown**.
+
+| Content | In the exported file |
+|---|---|
+| SQL and JavaScript cells | Labelled, syntax-highlighted code blocks (`ABAP SQL · name · system`) |
+| `display.json` / `display.xml` output (and plain objects) | Code blocks, written exactly as produced |
+| Tables, strings, `display.html`, `display.markdown` | Normal content (tables, paragraphs, formatted text) |
+| Several outputs from `display.all` | All of them, in order |
+| Markdown tables / fenced code in comment cells | Real tables / code blocks (PDF, Word) |
+
+- **Excel:** one sheet per result table, plus *Contents* and *Code & Comments* sheets; status values are coloured.
+- **CSV:** data only, one file per result table.
+- **Names:** each output is labelled with its `display.*` `title` if it has one, otherwise the cell name, otherwise `<cell number>_result`. This is the Excel tab name (cut at 31 characters, `\ / ? * [ ] :` replaced by `_`, duplicates numbered), the CSV file suffix and the heading in the other formats. Name your cells, or give `display.table(rows, { title: "Open Orders" })` a title, and the exported file explains itself.
+- **PDF / Word:** landscape; tables over 3,000 (PDF) / 2,000 (Word) rows are cut with a note — use Excel or CSV for all rows. The PDF uses the standard PDF fonts, so characters outside Western European languages appear as `?`.
+- Results are kept in memory, so run the workbook before exporting data.
+
+**Exporting a single cell:** run the cell, then click the export icon in the cell's toolbar (**Export Cell Output…**, next to the cell name tag). Only that cell is exported. Choose whether to include its **Data** (the output), its **Code** (the query or script that produced it), or both - both are ticked by default, so the exported file shows where its result came from. Then pick the format. The file is named `<workbook>_<cell name>`, or `<workbook>_cell<n>` if the cell has no name.
 
 ## Example: Data Quality Check
 
 ```
-Cell 1 (Markdown):   # Material Data Quality Check
-Cell 2 (ABAP SQL):   SELECT matnr, mtart, meins FROM mara WHERE mtart = 'FERT'
-Cell 3 (JavaScript): const rows = cells[1].result;
-                     return rows.filter(r => !r.MEINS).length + " materials missing UoM";
-Cell 4 (ABAP SQL):   SELECT matnr, werks FROM marc
-                       WHERE matnr IN (${cells[1].result.map(r => r.MATNR)})
+Cell 1 (Markdown):            # Material Data Quality Check
+Cell 2 (ABAP SQL, "fert"):    SELECT matnr, mtart, meins FROM mara WHERE mtart = 'FERT'
+Cell 3 (JavaScript, "check"): const rows = cells.fert.result;
+                              const out = rows.filter(r => !r.MEINS);
+                              out.MATNRS = out.length ? out.slice(0, 10).map(r => r.MATNR) : [''];
+                              return out;
+Cell 4 (ABAP SQL):            SELECT matnr, werks FROM marc
+                                WHERE matnr IN (${cells.check.result.MATNRS})
 ```
 
 ## Example: Cross-System Comparison
 
-Run the same query against two systems by executing cells individually and selecting a different system each time. A JavaScript cell then diffs the results.
+Put a system marker on the first SQL cell of each section; Run All runs each section on its own system.
 
 ```
-Cell 1 (Markdown):   # Pricing Condition Comparison: DEV vs QAS
-Cell 2 (ABAP SQL):   SELECT KSCHL, VKORG, MATNR, KBETR FROM A005 WHERE KSCHL = 'ZPR1'
-                     → Run, select DEV
-Cell 3 (ABAP SQL):   SELECT KSCHL, VKORG, MATNR, KBETR FROM A005 WHERE KSCHL = 'ZPR1'
-                     → Run, select QAS
-Cell 4 (JavaScript): const devMap = new Map(
-                       cells[1].result.map(r => [r.KSCHL + r.VKORG + r.MATNR, r])
-                     );
-                     return cells[2].result
-                       .filter(r => {
-                         const d = devMap.get(r.KSCHL + r.VKORG + r.MATNR);
-                         return d && d.KBETR !== r.KBETR;
-                       })
-                       .map(r => ({
-                         ...r,
-                         DEV_KBETR: devMap.get(r.KSCHL + r.VKORG + r.MATNR).KBETR
-                       }));
+Cell 1 (Markdown):                         # Pricing conditions in DEV
+Cell 2 (ABAP SQL, "dev_a005", system dev): SELECT KSCHL, VKORG, MATNR, KBETR FROM A005 WHERE KSCHL = 'ZPR1'
+Cell 3 (Markdown):                         # Pricing conditions in QAS
+Cell 4 (ABAP SQL, "qas_a005", system qas): SELECT KSCHL, VKORG, MATNR, KBETR FROM A005 WHERE KSCHL = 'ZPR1'
+Cell 5 (JavaScript):                       if (cells.dev_a005.system === cells.qas_a005.system) return 'Both cells ran on the same system'
+                                           const devMap = new Map(
+                                             cells.dev_a005.result.map(r => [r.KSCHL + r.VKORG + r.MATNR, r])
+                                           );
+                                           return cells.qas_a005.result
+                                             .filter(r => {
+                                               const d = devMap.get(r.KSCHL + r.VKORG + r.MATNR);
+                                               return d && d.KBETR !== r.KBETR;
+                                             })
+                                             .map(r => ({
+                                               ...r,
+                                               DEV_KBETR: devMap.get(r.KSCHL + r.VKORG + r.MATNR).KBETR
+                                             }));
 ```
 
-Workbook files store no system IDs, so they can be shared with colleagues who use different system names.
+System markers store connection ids. A colleague whose connections have other names gets a prompt on Run All to map them to their own systems.
 
 ## Limitations
 
@@ -1981,13 +4343,20 @@ Workbook files store no system IDs, so they can be shared with colleagues who us
 - String literals are limited to 255 characters (SAP ADT constraint)
 - Avoid interpolating more than ~10 values into an `IN` clause — filter in a JavaScript cell instead
 - Cancelling a cell shows "Interrupted" immediately, but the query continues running on the SAP side
+- Results are kept in memory and lost when the workbook is closed
 
 ## Commands
 
 | Command | Shortcut / Notes |
 |---------|-----------------|
 | `ABAP FS: New SAP Data Workbook` | Creates a new `.sapwb` file |
-| `ABAP FS: Set Cell Max Rows` | Sets row limit for the current SQL cell |
+| `ABAP FS: SAP Data Workbook: Set Cell Row Limit` | Sets the row limit for an SQL cell (also: click `Rows:` in the status bar) |
+| `ABAP FS: SAP Data Workbook: Name Cell…` | Names / renames a cell (also: click `#n` in the status bar) |
+| `ABAP FS: SAP Data Workbook: Set System From This Cell…` | Sets or removes a system marker on an ABAP SQL cell (also: click the system in its status bar) |
+| `ABAP FS: SAP Data Workbook: Show Run Plan (cell → system)` | Lists every cell with the system it will run on (toolbar button) |
+| `ABAP FS: SAP Data Workbook: Collapse/Expand All Code` | Toolbar button; also separate *Collapse All Code* / *Expand All Code* commands |
+| `ABAP FS: SAP Data Workbook: Collapse/Expand All Outputs` | Toolbar button; also separate *Collapse All Outputs* / *Expand All Outputs* commands |
+| `ABAP FS: SAP Data Workbook: Export…` | Exports data / code / comments to PDF, HTML, JSON, XML, Excel, CSV, Word or Markdown (toolbar button) |
 
 # Transport Request View
 
@@ -2076,29 +4445,40 @@ abapGit integration lets you manage Git version control for ABAP objects directl
 ## Common Tasks
 
 ### Link an existing repository
+
 1. In the abapGit panel, click **Link Repository**.
 2. Enter the Git URL and select the SAP package to link.
 
 ### Create a new repository
+
 1. Click **Create Repository**.
 2. Provide the Git URL and target package.
 
 ### View staged/unstaged changes
+
 The abapGit panel lists all changed ABAP objects. Each entry shows whether it is staged or unstaged.
 
 ### Stage and commit (Push)
+
 1. Select objects to stage, or stage all changes.
 2. Click **Push** — this commits and pushes to the remote Git repository.
 3. Enter a commit message when prompted.
 
 ### Pull (update from Git)
+
 1. Click **Pull** on the linked repository.
 2. **Note:** Pull overwrites local ABAP objects with the version from Git. Unsaved local changes will be lost.
 
 ### Register with VS Code Source Control
+
 Click **Register in VS Code SCM** to surface the repository in VS Code's built-in Source Control view (`Ctrl+Shift+G`), enabling diffs and history browsing alongside the ABAP FS panel.
 
+#### SCM diff documents
+
+ABAP FS registers the document provider used by these diffs when the extension activates. Repositories previously added to VS Code Source Control are restored from workspace state when their SAP connection is available. Only the SAP connection ID, repository key, and optional user name are stored; passwords are never persisted.
+
 ### Unlink a repository
+
 Click the **Unlink** icon next to the repository to remove the connection without deleting any code.
 
 ## Tips
@@ -2391,9 +4771,19 @@ You don't write Playwright code, you don't install Node or npm, and you don't op
 | **Per-landscape test data** | The same test runs on DEV, QAS, and PRD; the data is resolved separately for each |
 | **Evidence** | A Word report per program and system: pass/fail summary, every step with a screenshot, and the database checks that prove SAP really did what it said |
 
+## Quick checks and user-directed scope
+
+The seven-phase workflow is the default for building a comprehensive suite, not a prerequisite for every testing request. A valid configured test folder is always required: it gates the entire testing feature, including its skills and agents. You control the testing scope, not that prerequisite. For example:
+
+> Just sanity-test this report: open it, execute it with the agreed inputs, and check it doesn't dump. Don't build a regression suite or a Word report.
+
+Copilot can perform that smoke check directly, using the framework as technical guidance without requiring analysis documents, reviewer approvals, or the other suite artifacts. If the bundled runner is needed, it still needs a minimal executable spec and any inputs that spec actually consumes. Copilot should acknowledge the narrower scope once, not ask you to waive every phase individually. The same applies to testing one specific piece of report logic. User-supplied or verified values may be placed directly in that spec without separate data files; reusable suites still use the per-system data model by default. Screenshots stay enabled, including for smoke checks, unless you explicitly say they are not needed.
+
+Workflow overrides never waive safety, authorization, security, or truthful reporting. Executing a report can change real SAP data; a smoke request is not blanket permission for consequential writes. Results must state what was actually observed and what was not checked: an execution without an observed dump does not prove business correctness or regression coverage.
+
 ## Why it's built this way
 
-A test that passes for the wrong reason is worse than no test. So the framework deliberately slows Copilot down: work is split into seven phases, each producing artifacts on disk, and three of them are checked by an independent reviewer agent before the work is allowed to continue. Copilot cannot skip ahead — the tools that build the test index and run the tests refuse to run until the earlier steps have genuinely been done.
+A test that passes for the wrong reason is worse than no test. So the framework deliberately slows Copilot down: work is split into seven phases, each producing artifacts on disk, and three of them are checked by an independent reviewer agent before the work is allowed to continue. By default, the index and runner tools require workflow certifications and the runner checks SE16N proof. An explicit user-directed workflow exception can waive those checks; it must not be represented as completed review or verification.
 
 The other consequence is that **every phase can run in its own chat**. The artifacts on disk are the handoff, not the conversation, so you can analyse a program today and design cases next week without losing anything.
 
@@ -2493,7 +4883,7 @@ You can follow that suggestion or just carry on in the same chat — both work. 
 
 ## About the files ABAP FS creates
 
-Alongside your test artifacts you'll see a few files that ABAP FS manages itself — `tsconfig.json`, a `node_modules` folder, and (if you have the Playwright extension) `playwright.config.js` and `.sap-active-system`.
+Alongside your test artifacts you'll see a few files that ABAP FS manages itself — `tsconfig.json`, `package.json`, a `node_modules` folder, and (if you have the Playwright extension) `playwright.config.mjs` and `.sap-active-system`.
 
 **Don't edit or delete them.** They're what gives Copilot real error-checking while it writes test scripts, and what lets the tests run without you installing anything. They point at the extension's own install path, so ABAP FS rewrites them on every startup and after every update — any change you make is overwritten. They're added to `.gitignore` automatically because they're specific to your machine.
 
@@ -2658,7 +5048,7 @@ Copilot hands specific jobs to specialised subagents instead of doing everything
 Two reasons this matters to you: **large enumerations stay complete** (a subagent counting 200 branches doesn't get lazy near the end the way a main chat running low on context does), and **cost** — mechanical work runs on cheap models while only the reviewers use expensive ones.
 
 !!! note "One unified ABAP FS subagent system"
-    These nine testing agents share the unified registry with the [13 general ABAP agents](#ai-subagents-for-optimized-abap-development). They ship with the extension and use the same user-level model settings. Testing availability is controlled as one group by the valid SAP testing folder; you do not enable testing agents individually.
+    These nine testing agents share the unified registry with the [14 general ABAP agents](#ai-subagents-for-optimized-abap-development). They ship with the extension and use the same user-level model settings. Testing availability is controlled as one group by the valid SAP testing folder; you do not enable testing agents individually.
 
 ## The nine subagents
 
@@ -2719,9 +5109,9 @@ They appear only when SAP Testing is [enabled](#getting-started-with-sap-testing
 | `abapfs_build_test_index` | Validates every test case file and rebuilds the case list — `_index.md` and the printable `_index.docx`. Refuses to run until the test plan reviewer has passed the plan |
 | `abapfs_build_test_index_docx` | Regenerates just the printable `_index.docx`, for when only the notes changed |
 | `abapfs_split_test_cases` | Splits one bulk-authored file into individual test case files, validating each before writing |
-| `abapfs_verify_test_data_usage` | Cross-checks a script against its case and data spec: data keys must match, and every table in `se16nTables` must have matching SE16N proof |
-| `abapfs_check_test_data` | Pre-flight check: resolves every case's data for a program on a given system and reports what's missing — before you waste a test run finding out |
-| `abapfs_run_playwright_tests` | Replaces terminal `npx playwright test`. Runs exact `tcIds` or a whole program; independent cases may run across up to 5 workers after one login, while dependent/shared-state cases stay in ordered sequential batches. Stops after 3 failures by default (`maxFailures` cap 10) and rejects incomplete SE16N proof |
+| `abapfs_verify_test_data_usage` | Cross-checks a script against its case and data spec: data keys must match, and by default every table in `se16nTables` must have matching SE16N proof. Explicit scope can bypass that proof, not data dependencies |
+| `abapfs_check_test_data` | Resolves managed sidecars on a system; optional `tcIds` limits checks to selected cases. Cases without sidecars are skipped, not certified; inline inputs are not validated |
+| `abapfs_run_playwright_tests` | Replaces terminal `npx playwright test`. Runs exact `tcIds` or a whole program; independent cases may run across up to 5 runner processes, each with its own SAP session, while dependent/shared-state cases stay in ordered sequential batches. Failure stopping is per runner (default 3, cap 10), not invocation-wide. Start sequentially and reduce concurrency if browsers or SAP slow down. Returns per-call diagnostics and by default rejects incomplete SE16N proof |
 | `abapfs_build_evidence_report` | Builds the aggregated Word evidence report for a program and system from all the run results |
 | `abapfs_analyze_anst_enhancements` | Classifies an [ANST export](#finding-enhancements-with-anst) and writes a work list beside it |
 
@@ -2730,6 +5120,8 @@ They appear only when SAP Testing is [enabled](#getting-started-with-sap-testing
 `abapfs_build_test_index` and `abapfs_run_playwright_tests` are deliberately gated: Copilot has to certify that the required review or readiness check actually happened before either will run. If Copilot tries to skip ahead, the tool rejects the call.
 
 This is why you'll sometimes see Copilot go back and do something it seemed to have finished — the tool told it to. Details in the [Technical Reference](technical-reference.md#quality-gates).
+
+For an explicit user-directed workflow exception, both tools accept `skipWorkflowValidation: true` with a nonblank `overrideReason` describing the user's request. The index tool then skips reviewer certification, source-snapshot validation, and SQL/mixed table-declaration requirements; omitted snapshots do not receive a new analysis certification. The runner skips prerequisite certification and SE16N workflow proof. `abapfs_verify_test_data_usage` accepts the same flags to skip SE16N proof while retaining data-key/resolver checks. Do not provide a false certification for skipped work. Authorization, target configuration, executable-resource checks, and case-format validation where applicable remain enforced. Tool output identifies the bypassed checks and the reason; it is not evidence that those checks passed.
 
 ## If Copilot says a tool is missing
 
@@ -2818,7 +5210,7 @@ You'll also get no IntelliSense or error checking in the generated test scripts 
 
 ### The managed files keep coming back / my edits disappeared
 
-That's intended. `tsconfig.json`, `node_modules`, `playwright.config.js`, and `.sap-active-system` are managed by ABAP FS and rewritten at startup and after every update, because they contain absolute paths into the extension's install directory. Don't edit them; if you delete them, reload VS Code and they come back.
+That's intended. `tsconfig.json`, `package.json`, `node_modules`, `playwright.config.mjs`, and `.sap-active-system` are managed by ABAP FS and rewritten at startup and after every update, because they contain absolute paths into the extension's install directory. Don't edit them; if you delete them, reload VS Code and they come back.
 
 ### `ERROR: No abapfs.remote entry for "..."` or `has no "client" property`
 
@@ -2841,6 +5233,20 @@ Copilot hadn't finished starting up when the panel loaded. Use **Refresh** in th
 Auto-login didn't produce a session. Two normal causes: the connection has `webGuiAutoLogin` turned off, or the system doesn't issue reentrance tickets.
 
 Check the **ABAP FS** output channel at Debug level and look for `[sso]` lines — they name the cause directly, and distinguish an authentication problem from a test problem. Never work around this by putting credentials in a test script; Copilot is instructed to refuse.
+
+### Tests time out when several scripts run together
+
+Parallel runs open separate browsers and SAP sessions. Your computer may run out of CPU or memory, or SAP may respond more slowly under the added load. Ask Copilot to inspect the returned report/log/trace folder, reduce concurrency, and rerun only the affected cases sequentially once other runs finish. A timeout under load is not, by itself, proof of an application defect; keep both run outcomes in the report.
+
+Start with sequential execution. If independent cases pass reliably, try two concurrent runners before increasing further. Other active chats, browser sessions, and tool calls count toward the real load. Do not run the same case on the same system concurrently: its evidence/cache folders are shared.
+
+### A Multiple Logon dialog stops the run
+
+ABAP FS will not terminate your other SAP sessions. Use fewer concurrent runners or resolve the system's multiple-logon policy with your administrator. Do not choose an option that ends another person's or another test's session.
+
+### An intentional validation-error test fails before checking its message
+
+SAP error statuses fail ordinary interactions immediately. Negative validation tests use the runtime's one-action `expectBusinessError` assertion with the expected message. Missing or different messages, dumps, and session loss still fail; ignoring an exception is not a passing negative test.
 
 ### Cases come back BLOCKED instead of passed or failed
 
@@ -2911,6 +5317,7 @@ Everything testing-specific is gated behind the `abapfs:testingEnabled` context 
 ```
 <TEST_FOLDER>/
 ├── tsconfig.json                    managed by ABAP FS
+├── package.json                     managed by ABAP FS ("type": "module")
 ├── node_modules/@sap-testing/runtime  managed by ABAP FS
 ├── recordings/                      reference recordings, never runnable specs
 ├── .playwright-artifacts/           Playwright traces (kept on failure)
@@ -2940,9 +5347,13 @@ Two conventions that matter:
 
 ABAP FS writes a small amount of infrastructure into the test folder and re-applies it on every activation, because the extension's install path changes with each version.
 
-**Always:** a `tsconfig.json` that maps the module specifier `@sap-testing/runtime` to the extension's compiled runtime, a link to that runtime under `node_modules`, and a `.gitignore` entry for both. This is what gives the TypeScript language service real IntelliSense and type errors while Copilot writes a spec — checked against the actual runtime signatures rather than prose in a skill — and what lets the test runner resolve the runtime at execution time. The language-service half only applies while the test folder is open in your workspace; the runner half works either way.
+**Always:** a `tsconfig.json` that maps the module specifier `@sap-testing/runtime` to the extension's compiled runtime, a `package.json` marking the folder as an ES module, a link to that runtime under `node_modules`, and `.gitignore` entries for all of them. This is what gives the TypeScript language service real IntelliSense and type errors while Copilot writes a spec — checked against the actual runtime signatures rather than prose in a skill — and what lets the test runner resolve the runtime at execution time. The language-service half only applies while the test folder is open in your workspace; the runner half works either way.
 
-**Only while Microsoft's Playwright extension is installed:** a `playwright.config.js`, links to the bundled Playwright, a `.bin` launcher, and `.sap-active-system`. These exist purely so the Test Explorer sidebar can discover and run specs. They're removed again if you uninstall that extension. The `abapfs_run_playwright_tests` tool needs none of them — it passes its own config and sets the target system directly in the runner's environment.
+The runtime ships as ESM only, so specs have to be ES modules too. Under `node16` module resolution a `.ts` file's format comes from the nearest `package.json`, which is why the scaffold writes one with `"type": "module"`. An explicit `"type": "commonjs"` you set yourself is left alone.
+
+**Only while Microsoft's Playwright extension is installed:** a `playwright.config.mjs`, links to the bundled Playwright, a `.bin` launcher, and `.sap-active-system`. These exist purely so the Test Explorer sidebar can discover and run specs. They're removed again if you uninstall that extension. The `abapfs_run_playwright_tests` tool needs none of them — it passes its own config and sets the target system directly in the runner's environment.
+
+The config is `.mjs` rather than `.js` so it stays an ES module no matter what the folder's `package.json` says. Playwright resolves `.js` ahead of `.mjs`, so a `playwright.config.js` left behind by an older ABAP FS version is deleted before the new one is written.
 
 All of it is gitignored, because it hardcodes machine-specific absolute paths.
 
@@ -2989,7 +5400,7 @@ Keys that must differ from each other declare `distinctFrom` on both sides; `aba
 
 ## Quality gates
 
-Three reviewer agents and two tool-level gates keep the workflow honest.
+Three reviewer agents and two tool-level gates define the default comprehensive workflow. Explicit user-directed scope may override methodology requirements, but never safety, authorization, security, or truthful reporting.
 
 **Reviewer agents** run at the end of phases 1, 2, and 3. Each reads the underlying evidence itself rather than trusting the main agent's summary, returns either a pass or an itemised gap list, and the phase does not hand off until every gap is fixed and it passes.
 
@@ -3000,7 +5411,13 @@ Three reviewer agents and two tool-level gates keep the workflow honest.
 | `abapfs_build_test_index` | Certification that the test plan reviewer already returned a pass |
 | `abapfs_run_playwright_tests` | Certification that all upstream phase gates and data readiness were verified |
 
-Both reject the call if the confirmation is missing or wrong, which means an agent that skipped a phase cannot produce the case index or run a test. The gate is a behavioural contract rather than a cryptographic one — its purpose is to stop a model from quietly cutting a corner under pressure, not to defend against a determined attacker.
+By default, both reject a missing or incorrect confirmation. A user-directed workflow exception is supported through `skipWorkflowValidation: true` and a nonblank `overrideReason`, instead of a false certification. This skips reviewer certification, source-snapshot validation, and SQL/mixed table-declaration requirements for the index tool, and prerequisite certification plus SE16N workflow proof for the runner. The data-usage tool also supports these flags to skip SE16N proof only; real data-key/resolver dependencies remain enforced. Indexes built with waived checks are labelled, without a new analysis certification. Execution/configuration and structural checks still apply. These are behavioural contracts, not cryptographic authorization: a reason records the user's requested scope, not proof of approval.
+
+Each testing skill documents scope exceptions relevant to its subject. Each testing agent accepts optional `userIntent` from its caller: the user's goal, requested scope, and waived workflow requirements. Without an override, the full workflow remains the default. Scoped reviewer verdicts are not full-suite approvals.
+
+For a smoke check or targeted logic test, user-supplied or verified values may live directly in the spec. Such a spec need not call `resolveTestData()` or have `.data.md`/`data.json` files. The sidecar/cache model remains the default for reusable, cross-system suites; if a spec calls the resolver, its actual data dependencies still apply.
+
+`abapfs_check_test_data` accepts optional `tcIds` to isolate selected cases. Missing sidecars are reported as unmanaged/skipped, never as validated inline data; a missing sidecar directory yields zero managed cases rather than demanding suite artifacts.
 
 `abapfs_build_test_index` also enforces structural rules: valid categories, matching case IDs, parseable frontmatter, and agreement between `dataRequired` and the presence of a `.data.md`. A missing `.data.md` for a case that needs one is a warning during phase 3 (specs come later) and must be zero by the end of phase 4.
 
@@ -3010,25 +5427,19 @@ Specs import from the fixed specifier `@sap-testing/runtime`, never a relative p
 
 `SapSession` methods describe SAP mechanics rather than business concepts — `setField`, `setRange`, `check`, `selectRadio`, `clickButton`, `clickTab`, `setGridCell`, `pickFromValueHelp`, `execute`, `captureDownload`, plus assertions like `expectAlert`, `expectTitle`, `expectGridHasRow`. You can't add methods to it, which is what stops business logic leaking into the runtime.
 
-Every action goes through the same guarded cycle:
+UI helpers handle SAP processing waits, supported notification dialogs, runtime/session checks, and evidence screenshots. Unexpected SAP error statuses fail the action immediately. Expected business-validation errors are supported through a one-action `expectBusinessError` assertion; a missing or different error still fails, as do dumps and lost sessions. Normal success/information messages use `expectAlert`.
 
-```
-dismiss known popups → perform the action → wait for the server round-trip
-→ wait for the DOM to settle → dismiss popups again
-→ check for a dump, ITS error, or logon screen → capture an evidence screenshot
-```
+The popup guard dismisses only supported notices such as license, system-message, copyright, and data-privacy dialogs. Save confirmations remain for the test to handle deliberately. A Multiple Logon dialog fails safely: ABAP FS does not end your other sessions.
 
-That's why specs contain no manual waits and no explicit screenshots, and why a short dump surfaces as a clear failure instead of a confusing timeout on the next step.
+SAP controls may appear in the page or in an ITS frame. The runtime selects the active SAP document; custom interactions use `sap.contentRoot()` rather than assuming a particular iframe.
 
-The popup guard dismisses a curated allow-list only — license notices, system messages, multiple-logon, copyright, data privacy. Anything else, including "do you want to save?", is left alone for the test to handle deliberately.
-
-For anything the runtime doesn't cover, `sap.raw()` returns the real Playwright page. All SAP content lives inside the ITS iframe, so raw locators must be scoped through it or they query an empty document and can pass vacuously.
+For visual table verification, `sap.se16n()` opens the table, applies explicit fields and criteria, verifies the selection, and captures criteria/result screenshots. It supports include/exclude values, ranges, patterns, and multiple selection. It rejects an inherited layout unless one is explicitly requested, because layouts can override output columns. Returned rows cover only the visible grid; the hit count describes the fetched result and can be capped by Max. Number of Hits. SE16N screenshots support the evidence report but do not replace authoritative SQL post-validation.
 
 ## Authentication
 
 No spec ever contains credentials or a login step.
 
-Before running, the tool mints a SAP reentrance ticket from your ABAP FS connection and posts it through a single-use local form (tickets can't travel in a URL query string). The resulting session cookies are saved and handed to every spec, so tests start already signed in. The same mechanism produces the pre-authenticated URLs used for browser exploration and recording — those URLs are single-use, which is why they must be opened exactly as issued.
+Each runner process establishes its own SAP session using a reentrance ticket from your ABAP FS connection, posted through a single-use local form. Its specs start from that runner's authenticated storage state; parallel runners do not share one SAP login. The same mechanism produces the pre-authenticated URLs used for browser exploration and recording — those URLs are single-use, which is why they must be opened exactly as issued.
 
 Setting `webGuiAutoLogin: false` on a connection skips all of it, for landscapes where a gateway handles authentication.
 
@@ -3036,9 +5447,13 @@ Setting `webGuiAutoLogin: false` on a connection skips all of it, for landscapes
 
 `abapfs_run_playwright_tests` runs the real `@playwright/test` CLI as a subprocess, using VS Code's own Node runtime and a copy of Playwright vendored into the extension. Nothing is installed into your test folder and no browser is downloaded — it drives your installed Edge.
 
-Defaults: one worker, no retries, 60 seconds per test, 10 minutes overall, traces retained on failure under `.playwright-artifacts/`. Tests run headless unless asked for a headed run, which is worth doing the first time a new spec runs.
+Defaults: sequential execution, no retries, 120 seconds per test, and a one-hour global timeout per runner process. Tests run headless unless a visible browser is requested. Each call returns a diagnostic folder under `.playwright-runs/`, containing per-worker JSON reports, runner logs, and traces for failures. `keepArtifacts` also records traces for passing tests; ordinary evidence screenshots are independent and remain enabled unless you decline them.
 
-Serial execution with no retries is deliberate. Parallel SAP sessions interfere with each other, and automatic retries hide flakiness that usually turns out to be a real timing or data problem.
+Independent spec files can run in parallel across separate runner processes and SAP sessions. The concurrency setting defaults to 3 when parallel mode is enabled and is capped at 5; it is a ceiling, not a recommendation for your machine or SAP system. Failure stopping applies per runner process (3 failed tests by default, capped at 10), not across the whole call. Dependent cases must run in ordered sequential batches.
+
+Start sequentially and increase concurrency cautiously. Multiple browsers can strain your computer, and multiple SAP sessions can slow server responses. If timeouts appear only under parallel load, reduce concurrency and rerun the affected cases before treating them as application defects. Other active calls and browser sessions also contribute to load. Do not run the same case on the same system concurrently because its evidence and data-cache paths are shared.
+
+Diagnostic cleanup is best effort, targeting 15 call folders and 500 MB total. Active calls in the current extension process and the just-completed call are protected, so these are not hard bounds. Copy diagnostics you need to preserve before later cleanup. Case evidence in `test-results/` is separate from this diagnostic retention.
 
 ## Evidence output
 
@@ -3837,7 +6252,7 @@ This section applies only if you want **central analytics** for your organizatio
 Each event is an action string (e.g., `command_activate_called`, `tool_search_abap_objects_called`) plus:
 
 | Field | Description |
-|---|---|
+| --- | --- |
 | Anonymous user ID | SHA hash of `hostname + username + platform` — cannot be reversed |
 | Session ID | Random ID per VS Code session |
 | Extension version | Version number |
@@ -3869,7 +6284,7 @@ Each event is an action string (e.g., `command_activate_called`, `tool_search_ab
 All auto-collection is off by default. To enable any of the following, edit the `initialize()` method in `client/src/services/appInsightsService.ts`:
 
 | Feature | Change |
-|---|---|
+| --- | --- |
 | Exception tracking | `.setAutoCollectExceptions(false)` → `(true)` |
 | Performance metrics (CPU/memory) | `.setAutoCollectPerformance(false, false)` → `(true, true)` |
 | HTTP request tracking | `.setAutoCollectRequests(false)` → `(true)` |
@@ -3900,21 +6315,21 @@ When the whitelist `developers` structure is configured, telemetry automatically
 
 After completing configuration above:
 
-1. **Install dependencies:**
+**Install dependencies:**
 
-   ```bash
-   npm install
-   ```
+```bash
+pnpm install
+```
 
-2. **Build and package:**
+**Build and package:**
 
-   ```bash
-   # Windows (recommended)
-   build-and-install.bat
+```bash
+# Windows (recommended)
+build-and-install.bat
 
-   # Or manually:
-   npm run compile
-   npx vsce package
-   ```
+# Or manually:
+pnpm build
+pnpm package
+```
 
-3. **Distribute** the generated `.vsix` file to your users. They can install it via Extensions → `...` → **Install from VSIX...**
+**Distribute** the generated `.vsix` file to your users. They can install it via Extensions → `...` → **Install from VSIX...**

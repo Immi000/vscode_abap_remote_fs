@@ -4,25 +4,22 @@ import {
   getSkillSettings,
   skillContextKey
 } from "./skillRegistry"
+import { vi } from "vitest"
 
-const get = jest.fn().mockReturnValue({})
+const { get } = vi.hoisted(() => ({ get: vi.fn().mockReturnValue({}) }))
 
-jest.mock(
-  "vscode",
-  () => ({
-    workspace: {
-      getConfiguration: jest.fn(() => ({ get }))
-    },
-    commands: {
-      executeCommand: jest.fn()
-    }
-  }),
-  { virtual: true }
-)
+vi.mock("vscode", () => ({
+  workspace: {
+    getConfiguration: vi.fn(() => ({ get }))
+  },
+  commands: {
+    executeCommand: vi.fn()
+  }
+}))
 
 describe("GENERAL_SKILL_REGISTRY", () => {
   test("contains only general skills with unique IDs and packaged paths", () => {
-    expect(GENERAL_SKILL_REGISTRY.length).toBe(11)
+    expect(GENERAL_SKILL_REGISTRY.length).toBe(13)
     expect(new Set(GENERAL_SKILL_REGISTRY.map(skill => skill.id)).size).toBe(
       GENERAL_SKILL_REGISTRY.length
     )
@@ -31,6 +28,9 @@ describe("GENERAL_SKILL_REGISTRY", () => {
       expect(skill.description).toBeTruthy()
       expect(skill.path).toMatch(/^skills\/.+\/SKILL\.md$/)
     }
+    expect(GENERAL_SKILL_REGISTRY.map(skill => skill.id)).toEqual(
+      expect.arrayContaining(["repository-workflow", "repository-assisted-apply"])
+    )
   })
 
   test("uses default-on settings for skills without an explicit value", () => {

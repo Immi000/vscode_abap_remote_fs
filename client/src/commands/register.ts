@@ -1,6 +1,12 @@
-import { ExtensionContext, commands } from "vscode"
+import { type ExtensionContext, commands } from "vscode"
 import { funWindow as window } from "../services/funMessenger"
 import { abapcmds } from "."
+import { showEnhancementSource } from "../views/enhancementDecorations"
+import { SapSystemValidator } from "../services/sapSystemValidator"
+import { registerCompareWithSystemCommand } from "./compareWithSystem"
+import { registerRepositoryWorkflowCommand } from "../services/repositoryWorkflow/workflowPanel"
+import { registerRepositoryUsageCommand } from "../services/repositoryUsage/panel"
+
 // import/export to resolve dependencies
 export { AdtCommands } from "./commands"
 export { IncludeProvider } from "../adt/includes"
@@ -15,7 +21,6 @@ export const registerCommands = (context: ExtensionContext) => {
 
   // 🎯 Register Enhancement Commands
   try {
-    const { showEnhancementSource } = require("../views/enhancementDecorations")
     context.subscriptions.push(
       commands.registerCommand("abapfs.showEnhancementSource", showEnhancementSource)
     )
@@ -25,7 +30,6 @@ export const registerCommands = (context: ExtensionContext) => {
 
   // 🔄 Register SAP System Validator Commands
   try {
-    const { SapSystemValidator } = require("../services/sapSystemValidator")
     const validator = SapSystemValidator.getInstance()
 
     context.subscriptions.push(
@@ -52,9 +56,15 @@ export const registerCommands = (context: ExtensionContext) => {
 
   // 📊 Register Compare With Other System Command
   try {
-    const { registerCompareWithSystemCommand } = require("./compareWithSystem")
     registerCompareWithSystemCommand(context)
   } catch (error) {
     console.warn("⚠️ Failed to register compare command:", error)
   }
+
+  try {
+    registerRepositoryWorkflowCommand(context)
+  } catch (error) {
+    console.warn("⚠️ Failed to register Repository workflow command:", error)
+  }
+  registerRepositoryUsageCommand(context)
 }

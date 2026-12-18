@@ -1,19 +1,24 @@
 import {
-  SourceControl,
-  SourceControlResourceGroup,
-  SourceControlResourceState,
+  type SourceControl,
+  type SourceControlResourceGroup,
+  type SourceControlResourceState,
   Uri,
-  Command,
+  type Command,
   scm
 } from "vscode"
-import { GitRepo, GitStagingObject, GitStagingFile, GitStaging } from "abap-adt-api"
-import { Cache, mapGet, cache } from "../../lib"
+import {
+  type GitRepo,
+  type GitStagingObject,
+  type GitStagingFile,
+  type GitStaging
+} from "abap-adt-api"
+import { type Cache, mapGet, cache } from "../../lib"
 import { dataCredentials } from "./credentials"
 import { gitUrl } from "./documentProvider"
-import { AbapFsCommands } from "../../commands"
-import { isNone, fromNullable, Option, some } from "fp-ts/lib/Option"
+import { AbapFsCommands } from "../../commands/registry"
+import { isNone, fromNullable, type Option, some } from "fp-ts/lib/Option"
 import { saveRepos } from "./storage"
-import { getClient } from "../../adt/conections"
+import { getOrCreateClient } from "../../adt/conections"
 
 export const STAGED = "staged"
 export const UNSTAGED = "unstaged"
@@ -80,7 +85,7 @@ const resourceState = (
 }
 
 export async function refresh(data: ScmData) {
-  const client = getClient(data.connId)
+  const client = await getOrCreateClient(data.connId)
   const credentials = await dataCredentials(data)
   if (isNone(credentials)) return
   const { user, password } = await credentials.value

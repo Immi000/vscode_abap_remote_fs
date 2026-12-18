@@ -1,30 +1,41 @@
-jest.mock(
-  "vscode",
-  () => ({
-    LanguageModelToolResult: jest.fn().mockImplementation((parts: any[]) => ({ parts })),
-    LanguageModelTextPart: jest.fn().mockImplementation((text: string) => ({ text })),
-    MarkdownString: jest.fn().mockImplementation((text: string) => ({ text })),
-    lm: { registerTool: jest.fn(() => ({ dispose: jest.fn() })) }
+vi.mock("vscode", () => ({
+  LanguageModelToolResult: vi.fn().mockImplementation(function (parts: any[]) {
+    return { parts }
   }),
-  { virtual: true }
-)
+  LanguageModelTextPart: vi.fn().mockImplementation(function (text: string) {
+    return { text }
+  }),
+  MarkdownString: vi.fn().mockImplementation(function (text: string) {
+    return { text }
+  }),
+  lm: {
+    registerTool: vi.fn(function () {
+      return { dispose: vi.fn() }
+    })
+  }
+}))
 
-jest.mock("../../adt/conections", () => ({
-  getClient: jest.fn(),
-  getOrCreateRoot: jest.fn()
+vi.mock("../../adt/conections", () => ({
+  getOrCreateClient: vi.fn(),
+  getOrCreateRoot: vi.fn()
 }))
-jest.mock("../telemetry", () => ({ logTelemetry: jest.fn() }))
-jest.mock("./toolRegistry", () => ({
-  registerToolWithRegistry: jest.fn(() => ({ dispose: jest.fn() }))
+vi.mock("../telemetry", () => ({ logTelemetry: vi.fn() }))
+vi.mock("./toolRegistry", () => ({
+  registerToolWithRegistry: vi.fn(function () {
+    return { dispose: vi.fn() }
+  })
 }))
-jest.mock("./toolGuard", () => ({
-  assertToolInvocationAuthorized: jest.fn(),
-  isToolInvocationAuthorized: jest.fn(() => true)
+vi.mock("./toolGuard", () => ({
+  assertToolInvocationAuthorized: vi.fn(),
+  isToolInvocationAuthorized: vi.fn(function () {
+    return true
+  })
 }))
 
 import { GetAbapObjectWorkspaceUriTool } from "./getWorkspaceUriTool"
-import { getClient, getOrCreateRoot } from "../../adt/conections"
+import { getOrCreateClient, getOrCreateRoot } from "../../adt/conections"
 import { logTelemetry } from "../telemetry"
+import type { Mock } from "vitest"
 
 const mockToken = {} as any
 
@@ -32,17 +43,17 @@ function makeOptions(input: any = {}) {
   return { input } as any
 }
 
-const mockClient = { searchObject: jest.fn() }
-const mockRoot = { findByAdtUri: jest.fn() }
+const mockClient = { searchObject: vi.fn() }
+const mockRoot = { findByAdtUri: vi.fn() }
 
 describe("GetAbapObjectWorkspaceUriTool", () => {
   let tool: GetAbapObjectWorkspaceUriTool
 
   beforeEach(() => {
     tool = new GetAbapObjectWorkspaceUriTool()
-    jest.clearAllMocks()
-    ;(getClient as jest.Mock).mockReturnValue(mockClient)
-    ;(getOrCreateRoot as jest.Mock).mockResolvedValue(mockRoot)
+    vi.clearAllMocks()
+    ;(getOrCreateClient as Mock).mockResolvedValue(mockClient)
+    ;(getOrCreateRoot as Mock).mockResolvedValue(mockRoot)
   })
 
   describe("prepareInvocation", () => {
@@ -68,6 +79,35 @@ describe("GetAbapObjectWorkspaceUriTool", () => {
   })
 
   describe("invoke", () => {
+    it("awaits first-use client initialization before searching or resolving the root", async () => {
+      let resolveClient!: (client: typeof mockClient) => void
+      ;(getOrCreateClient as Mock).mockReturnValueOnce(
+        new Promise<typeof mockClient>(resolve => {
+          resolveClient = resolve
+        })
+      )
+      mockClient.searchObject.mockResolvedValue([
+        {
+          "adtcore:name": "ZPROG",
+          "adtcore:type": "PROG/P",
+          "adtcore:uri": "/sap/bc/adt/programs/programs/zprog"
+        }
+      ])
+      mockRoot.findByAdtUri.mockResolvedValue({ path: "/System Library/ZPROG" })
+
+      const pending = tool.invoke(
+        makeOptions({ objectName: "ZPROG", objectType: "PROG/P", connectionId: "dev100" }),
+        mockToken
+      )
+      expect(mockClient.searchObject).not.toHaveBeenCalled()
+      expect(getOrCreateRoot).not.toHaveBeenCalled()
+      resolveClient(mockClient)
+
+      const result: any = await pending
+      expect(result.parts[0].text).toContain("adt://dev100/System Library/ZPROG")
+      expect(mockClient.searchObject).toHaveBeenCalledWith("ZPROG", "PROG/P")
+    })
+
     it("logs telemetry", async () => {
       mockClient.searchObject.mockResolvedValue([
         {
@@ -101,7 +141,7 @@ describe("GetAbapObjectWorkspaceUriTool", () => {
         makeOptions({ objectName: "ZPROG", objectType: "PROG/P", connectionId: "DEV100" }),
         mockToken
       )
-      expect(getClient).toHaveBeenCalledWith("dev100")
+      expect(getOrCreateClient).toHaveBeenCalledWith("dev100")
     })
 
     it("returns workspace URI on success", async () => {

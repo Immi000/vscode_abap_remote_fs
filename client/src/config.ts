@@ -1,5 +1,5 @@
 import {
-  ClientConfiguration,
+  type ClientConfiguration,
   hasCertAuthConfig,
   hasOAuthOnPremConfig,
   getAuthMethod
@@ -7,15 +7,21 @@ import {
 import type { Agent } from "https"
 import {
   workspace,
-  QuickPickItem,
-  WorkspaceFolder,
+  type QuickPickItem,
+  type WorkspaceFolder,
   Uri,
   ConfigurationTarget,
-  Event,
-  ConfigurationChangeEvent
+  type Event,
+  type ConfigurationChangeEvent
 } from "vscode"
 import { funWindow as window } from "./services/funMessenger"
-import { ADTClient, createSSLConfig, LogCallback, LogData } from "abap-adt-api"
+import {
+  ADTClient,
+  createSSLConfig,
+  type CookieSessionClient,
+  type LogCallback,
+  type LogData
+} from "abap-adt-api"
 import { readFileSync } from "fs"
 import { PasswordVault, log } from "./lib"
 import { oauthLogin } from "./oauth"
@@ -24,7 +30,8 @@ import { CallLogger } from "./adt/adtCommLog"
 import {
   buildCertAuth,
   buildKerberosAuth,
-  buildBrowserSsoAuth,
+  createKerberosClientOptions,
+  createBrowserSsoClientOptions,
   clearCertPassphrase,
   clearKerberosCookies,
   clearSsoCookies
@@ -57,6 +64,10 @@ type ClientSslConfig = ReturnType<typeof createSSLConfig> & {
 export interface RemoteConfig extends ClientConfiguration {
   atcapprover?: string
   atcVariant?: string
+  /** Free text: the landscape this system belongs to, so AI tools can relate systems (e.g. dev, QA and prod of one landscape). */
+  landscape?: string
+  /** Free text: the role of this system/client, e.g. Configuration, Development, Unit Test, QA, Pre-Prod, Production. */
+  clientType?: string
   maxDebugThreads?: number
   sapGui?: SapGuiConfig
   /** Off for systems reached through a gateway that authenticates on the user's behalf. */
@@ -213,7 +224,11 @@ export function createClient(conf: RemoteConfig) {
  * For basic auth and oauth, delegates to createClient.
  * For cert/kerberos/browser_sso, builds the auth result and configures the client.
  */
-export async function createAuthenticatedClient(conf: RemoteConfig): Promise<ADTClient> {
+export async function createAuthenticatedClient(
+  conf: RemoteConfig,
+  onStatefulFailure?: (client: CookieSessionClient) => void,
+  onCookiesCaptured?: () => void
+): Promise<ADTClient> {
   const authMethod = getAuthMethod(conf)
 
   if (authMethod === "basic" || conf.oauth) {
@@ -249,6 +264,8 @@ export async function createAuthenticatedClient(conf: RemoteConfig): Promise<ADT
     }
     case "kerberos": {
       log.debug(`[auth] Building kerberos/SSO auth for ${conf.name}`)
+      // Run the handshake up front so connection errors surface immediately.
+      // The cookies are stored and then picked up by the cookie session below.
       const result = await buildKerberosAuth(
         conf.name,
         conf.kerberosAuth, // Optional — PowerShell SSPI handles auth automatically
@@ -256,30 +273,35 @@ export async function createAuthenticatedClient(conf: RemoteConfig): Promise<ADT
         conf.client,
         !!conf.allowSelfSigned
       )
-      if (result.headers) sslconf.headers = { ...sslconf.headers, ...result.headers }
-      const client = new ADTClient(
+      // Authentication is supplied by the cookie session: the placeholder password only
+      // satisfies ADTClient's constructor and is never sent as Basic authentication.
+      const sessionOptions = createKerberosClientOptions(
+        conf.name,
+        conf.kerberosAuth,
+        conf.url,
+        conf.client,
+        !!conf.allowSelfSigned,
+        { onStatefulFailure }
+      )
+      return new ADTClient(
         conf.url,
         conf.username,
         result.passwordOrFetcher,
         conf.client,
         conf.language,
-        sslconf
+        { ...sslconf, ...sessionOptions }
       )
-      return client
     }
     case "browser_sso": {
       log.debug(`[auth] Building browser SSO auth for ${conf.name}`)
-      const result = await buildBrowserSsoAuth(conf.name, conf.url, conf.client)
-      if (result.headers) sslconf.headers = { ...sslconf.headers, ...result.headers }
-      const client = new ADTClient(
-        conf.url,
-        conf.username,
-        result.passwordOrFetcher,
-        conf.client,
-        conf.language,
-        sslconf
-      )
-      return client
+      const sessionOptions = createBrowserSsoClientOptions(conf.name, conf.url, conf.client, {
+        onStatefulFailure,
+        onCookiesChanged: onCookiesCaptured
+      })
+      return new ADTClient(conf.url, conf.username, "browser-sso", conf.client, conf.language, {
+        ...sslconf,
+        ...sessionOptions
+      })
     }
     case "oauth_onprem": {
       log.debug(`[auth] Building OAuth on-prem auth for ${conf.name}`)

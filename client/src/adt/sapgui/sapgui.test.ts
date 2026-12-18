@@ -1,92 +1,88 @@
-jest.mock(
-  "vscode",
-  () => ({
-    ProgressLocation: { Notification: 15 },
-    Uri: {
-      parse: jest.fn((s: string) => {
-        const [scheme, rest] = s.split("://")
-        const qIdx = rest?.indexOf("?") ?? -1
-        const authority =
-          rest?.substring(
-            0,
-            qIdx === -1
-              ? rest.indexOf("/")
-              : Math.min(qIdx, rest.indexOf("/") === -1 ? qIdx : rest.indexOf("/"))
-          ) ?? ""
-        const path = rest?.substring(authority.length)?.split("?")[0] ?? ""
-        return {
-          scheme,
-          authority,
-          path,
-          with: jest.fn((opts: any) => ({
-            scheme: opts.scheme ?? scheme,
-            authority: opts.authority ?? authority,
-            path: opts.path ?? path,
-            query: opts.query ?? "",
-            toString: () =>
-              `${opts.scheme ?? scheme}://${opts.authority ?? authority}${opts.path ?? path}?${opts.query ?? ""}`
-          })),
-          toString: () => s
-        }
-      })
-    },
-    commands: {
-      executeCommand: jest.fn()
-    },
-    extensions: {
-      getExtension: jest.fn()
-    }
-  }),
-  { virtual: true }
-)
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest"
 
-jest.mock("../../config", () => ({
+const mockSpawn = vi.hoisted(() => vi.fn())
+
+vi.mock("vscode", () => ({
+  ProgressLocation: { Notification: 15 },
+  Uri: {
+    parse: vi.fn(function (s: string) {
+      const [scheme, rest] = s.split("://")
+      const qIdx = rest?.indexOf("?") ?? -1
+      const authority =
+        rest?.substring(
+          0,
+          qIdx === -1
+            ? rest.indexOf("/")
+            : Math.min(qIdx, rest.indexOf("/") === -1 ? qIdx : rest.indexOf("/"))
+        ) ?? ""
+      const path = rest?.substring(authority.length)?.split("?")[0] ?? ""
+      return {
+        scheme,
+        authority,
+        path,
+        with: vi.fn((opts: any) => ({
+          scheme: opts.scheme ?? scheme,
+          authority: opts.authority ?? authority,
+          path: opts.path ?? path,
+          query: opts.query ?? "",
+          toString: () =>
+            `${opts.scheme ?? scheme}://${opts.authority ?? authority}${opts.path ?? path}?${opts.query ?? ""}`
+        })),
+        toString: () => s
+      }
+    })
+  },
+  commands: {
+    executeCommand: vi.fn()
+  },
+  extensions: {
+    getExtension: vi.fn()
+  },
+  workspace: {
+    getConfiguration: vi.fn(() => ({
+      get: vi.fn((_key: string, defaultValue: unknown) => defaultValue)
+    }))
+  }
+}))
+
+vi.mock("child_process", () => ({ spawn: mockSpawn }))
+
+vi.mock("../../config", () => ({
   RemoteManager: {
-    get: jest.fn()
+    get: vi.fn()
   }
 }))
 
-jest.mock("tmp-promise", () => ({
-  file: jest.fn().mockResolvedValue({
-    path: "/tmp/test.sap",
-    fd: 3,
-    cleanup: jest.fn()
-  })
+vi.mock("node:fs/promises", () => ({
+  writeFile: vi.fn().mockResolvedValue(undefined),
+  mkdtemp: vi.fn().mockResolvedValue("/tmp/abapfs_shortcut_abc"),
+  rm: vi.fn().mockResolvedValue(undefined)
 }))
-
-jest.mock("fs-jetpack", () => ({
-  writeAsync: jest.fn().mockResolvedValue(undefined)
+vi.mock("../../lib", () => ({
+  log: vi.fn(),
+  caughtToString: vi.fn()
 }))
+vi.mock("open", () => ({ default: vi.fn().mockResolvedValue(undefined) }))
 
-jest.mock("../../lib", () => ({
-  log: jest.fn()
-}))
-
-jest.mock("fs", () => ({
-  closeSync: jest.fn()
-}))
-
-jest.mock("open", () => jest.fn().mockResolvedValue(undefined))
-
-jest.mock("../../services/funMessenger", () => ({
+vi.mock("../../services/funMessenger", () => ({
   funWindow: {
-    withProgress: jest.fn()
+    withProgress: vi.fn()
   }
 }))
 
-jest.mock("../conections", () => ({
-  getClient: jest.fn()
+vi.mock("../conections", () => ({
+  getOrCreateClient: vi.fn()
 }))
 
-jest.mock("abapobject", () => ({
-  ...jest.requireActual("abapobject"),
-  isAbapClassInclude: jest.fn()
+vi.mock("abapobject", async () => ({
+  ...(await vi.importActual("abapobject")),
+  isAbapClassInclude: vi.fn()
 }))
 
-jest.mock("../../views/sapgui/SapGuiPanel", () => ({
+vi.mock("../../views/sapgui/SapGuiPanel", () => ({
   SapGuiPanel: {
-    createOrShow: jest.fn(),
-    getTransactionInfo: jest.fn((objectType: string, objectName: string) => {
+    createOrShow: vi.fn(),
+    getTransactionInfo: vi.fn(function (objectType: string, objectName: string) {
       let cleanObjectName = objectName
       if (objectType === "CLAS/OC" || objectType === "CLAS/I") {
         cleanObjectName = objectName.split(".")[0]
@@ -120,14 +116,16 @@ jest.mock("../../views/sapgui/SapGuiPanel", () => ({
   }
 }))
 
-import { SapGui, showInGuiCb, executeInGui, runInSapGui, SapGuiCommand } from "./sapgui"
+import { SapGui, showInGuiCb, executeInGui, runInSapGui, type SapGuiCommand } from "./sapgui"
 import { RemoteManager } from "../../config"
 import { funWindow as window } from "../../services/funMessenger"
 import { isAbapClassInclude } from "abapobject"
 import * as vscode from "vscode"
+import * as __$mock_conections from "../conections"
+import type { Mocked, MockedFunction, Mock } from "vitest"
 
-const mockRemoteManager = RemoteManager as jest.Mocked<typeof RemoteManager>
-const mockIsAbapClassInclude = isAbapClassInclude as jest.MockedFunction<typeof isAbapClassInclude>
+const mockRemoteManager = RemoteManager as Mocked<typeof RemoteManager>
+const mockIsAbapClassInclude = isAbapClassInclude as MockedFunction<typeof isAbapClassInclude>
 
 function makeConfig(overrides: any = {}) {
   return {
@@ -146,9 +144,60 @@ function makeConfig(overrides: any = {}) {
   }
 }
 
+describe("SapGui command-line launch", () => {
+  beforeEach(() => {
+    mockSpawn.mockReset()
+    mockSpawn.mockImplementation(() => {
+      const child: any = {
+        once: vi.fn((event: string, listener: () => void) => {
+          if (event === "spawn") queueMicrotask(listener)
+          return child
+        }),
+        unref: vi.fn()
+      }
+      return child
+    })
+  })
+
+  test("starts sapshcut directly with transaction, ticket, and hidden stdio", async () => {
+    const gui = SapGui.create(makeConfig() as any)
+    const command: SapGuiCommand = {
+      type: "Transaction",
+      command: "*SE38",
+      parameters: [
+        { name: "RS38M-PROGRAMM", value: "ZTEST" },
+        { name: "DYNP_OKCODE", value: "STRT" }
+      ]
+    }
+
+    const started = await (gui as any).startWithSapshcut(command, "TICKET123")
+
+    expect(started).toBe(true)
+    expect(mockSpawn).toHaveBeenCalledOnce()
+    const [executable, args, options] = mockSpawn.mock.calls[0]
+    expect(executable).toMatch(/sapshcut\.exe$/i)
+    expect(args).toEqual(
+      expect.arrayContaining([
+        "-gui=/H/dev100/S/3200",
+        "-client=100",
+        "-user=TESTUSER",
+        "-language=EN",
+        "-type=Transaction",
+        "-command=SE38 RS38M-PROGRAMM = ZTEST; DYNP_OKCODE = STRT;",
+        "-at=MYSAPSSO2=TICKET123",
+        "-max",
+        "-system=DEV100"
+      ])
+    )
+    expect(options).toEqual({ windowsHide: true, stdio: "ignore" })
+  })
+})
+
 beforeEach(() => {
-  jest.clearAllMocks()
-  ;(window.withProgress as jest.Mock).mockImplementation((_opts: any, fn: Function) => fn())
+  vi.clearAllMocks()
+  ;(window.withProgress as Mock).mockImplementation(function (_opts: any, fn: Function) {
+    return fn()
+  })
 })
 
 describe("SapGui.create", () => {
@@ -305,41 +354,43 @@ describe("showInGuiCb", () => {
 
 describe("executeInGui", () => {
   const mockClientWithTicket = {
-    reentranceTicket: jest.fn().mockResolvedValue("TICKET123")
+    reentranceTicket: vi.fn().mockResolvedValue("TICKET123")
   }
+  let startGui: Mock
 
   beforeEach(() => {
-    jest.useFakeTimers()
+    startGui = vi.spyOn(SapGui.prototype, "startGui").mockResolvedValue(undefined)
     mockIsAbapClassInclude.mockReturnValue(false)
-    ;(RemoteManager.get as jest.Mock).mockReturnValue({
-      byId: jest.fn().mockReturnValue(makeConfig())
+    ;(RemoteManager.get as Mock).mockReturnValue({
+      byId: vi.fn().mockReturnValue(makeConfig())
     })
-    const { getClient } = require("../conections")
-    ;(getClient as jest.Mock).mockReturnValue(mockClientWithTicket)
-    ;(window.withProgress as jest.Mock).mockImplementation(async (_opts: any, fn: Function) => fn())
+    const { getOrCreateClient } = __$mock_conections
+    ;(getOrCreateClient as Mock).mockReturnValue(mockClientWithTicket)
+    ;(window.withProgress as Mock).mockImplementation(function (_opts: any, fn: Function) {
+      return fn()
+    })
   })
 
   afterEach(() => {
-    jest.runOnlyPendingTimers()
-    jest.useRealTimers()
+    startGui.mockRestore()
   })
 
   test("builds SE38 command for PROG/P type", async () => {
     const object = { type: "PROG/P", name: "ZTEST", sapGuiUri: "/uri" }
-    let capturedCmd: SapGuiCommand | undefined
-    ;(window.withProgress as jest.Mock).mockImplementation(async (_opts: any, fn: Function) => {
-      const config = makeConfig()
-      const sapGui = SapGui.create(config as any)
-      const origStartGui = sapGui.startGui.bind(sapGui)
-      sapGui.startGui = async (cmd: SapGuiCommand) => {
-        capturedCmd = cmd
-      }
-      return fn()
-    })
 
     await executeInGui("dev100", object as any)
-    // withProgress ran; we can't capture cmd without deep mocking, so just check it didn't throw
-    expect(window.withProgress).toHaveBeenCalled()
+
+    expect(startGui).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "Transaction",
+        command: "*SE38",
+        parameters: expect.arrayContaining([
+          { name: "RS38M-PROGRAMM", value: "ZTEST" },
+          { name: "DYNP_OKCODE", value: "STRT" }
+        ])
+      }),
+      "TICKET123"
+    )
   })
 
   test("unwraps class include to parent before executing", async () => {
@@ -355,21 +406,25 @@ describe("executeInGui", () => {
 
 describe("runInSapGui", () => {
   test("returns early when config not found", async () => {
-    ;(RemoteManager.get as jest.Mock).mockReturnValue({
-      byId: jest.fn().mockReturnValue(undefined)
+    ;(RemoteManager.get as Mock).mockReturnValue({
+      byId: vi.fn().mockReturnValue(undefined)
     })
-    ;(window.withProgress as jest.Mock).mockImplementation(async (_opts: any, fn: Function) => fn())
+    ;(window.withProgress as Mock).mockImplementation(function (_opts: any, fn: Function) {
+      return fn()
+    })
 
     const result = await runInSapGui("unknown", () => undefined)
     expect(result).toBeUndefined()
   })
 
   test("calls getCmd and returns when cmd is undefined", async () => {
-    ;(RemoteManager.get as jest.Mock).mockReturnValue({
-      byId: jest.fn().mockReturnValue(makeConfig())
+    ;(RemoteManager.get as Mock).mockReturnValue({
+      byId: vi.fn().mockReturnValue(makeConfig())
     })
-    ;(window.withProgress as jest.Mock).mockImplementation(async (_opts: any, fn: Function) => fn())
-    const getCmdMock = jest.fn().mockResolvedValue(undefined)
+    ;(window.withProgress as Mock).mockImplementation(function (_opts: any, fn: Function) {
+      return fn()
+    })
+    const getCmdMock = vi.fn().mockResolvedValue(undefined)
 
     await runInSapGui("dev100", getCmdMock)
     expect(getCmdMock).toHaveBeenCalled()
@@ -385,14 +440,16 @@ describe("runInSapGui", () => {
         client: "100"
       }
     })
-    ;(RemoteManager.get as jest.Mock).mockReturnValue({
-      byId: jest.fn().mockReturnValue(config)
+    ;(RemoteManager.get as Mock).mockReturnValue({
+      byId: vi.fn().mockReturnValue(config)
     })
-    const { getClient } = require("../conections")
-    ;(getClient as jest.Mock).mockReturnValue({
-      reentranceTicket: jest.fn().mockResolvedValue("T123")
+    const { getOrCreateClient } = __$mock_conections
+    ;(getOrCreateClient as Mock).mockReturnValue({
+      reentranceTicket: vi.fn().mockResolvedValue("T123")
     })
-    ;(window.withProgress as jest.Mock).mockImplementation(async (_opts: any, fn: Function) => fn())
+    ;(window.withProgress as Mock).mockImplementation(function (_opts: any, fn: Function) {
+      return fn()
+    })
 
     const cmd: SapGuiCommand = {
       type: "Transaction",

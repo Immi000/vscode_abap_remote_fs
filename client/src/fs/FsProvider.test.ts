@@ -1,126 +1,166 @@
 // Tests for fs/FsProvider.ts
-jest.mock(
-  "vscode",
-  () => {
-    const EventEmitter = class {
-      event = jest.fn()
-      fire = jest.fn()
+const transportMocks = vi.hoisted(() => ({
+  claim: vi.fn(),
+  succeed: vi.fn(),
+  fail: vi.fn(),
+  selectTransportIfNeeded: vi.fn(),
+  pickTransportForExistingObjectWrite: vi.fn(),
+  transportInfo: vi.fn()
+}))
+
+vi.mock("vscode", () => {
+  const EventEmitter = class {
+    event = vi.fn()
+    fire = vi.fn()
+  }
+  const FileChangeType = { Created: 1, Changed: 2, Deleted: 3 }
+  const FileType = { Unknown: 0, File: 1, Directory: 2 }
+  const Disposable = class {
+    constructor(public fn?: () => void) {
+      this.dispose = fn ?? (() => {})
     }
-    const FileChangeType = { Created: 1, Changed: 2, Deleted: 3 }
-    const FileType = { Unknown: 0, File: 1, Directory: 2 }
-    const Disposable = class {
-      constructor(public fn?: () => void) {
-        this.dispose = fn ?? (() => {})
+    dispose: () => void
+  }
+  const FileSystemError = {
+    FileNotFound: vi.fn(function (msg) {
+      return Object.assign(new Error(msg), { name: "FileNotFound (FileSystemError)" })
+    }),
+    NoPermissions: vi.fn(function (msg) {
+      return new Error(msg)
+    }),
+    Unavailable: vi.fn(function (msg) {
+      return new Error(msg)
+    })
+  }
+  const TextDocumentSaveReason = { Manual: 1, AfterDelay: 2, FocusOut: 3 }
+  const workspace = {
+    textDocuments: [],
+    getConfiguration: vi.fn(function () {
+      return {
+        get: vi.fn(() => true),
+        update: vi.fn()
       }
-      dispose: () => void
-    }
-    const FileSystemError = {
-      FileNotFound: jest.fn(msg =>
-        Object.assign(new Error(msg), { name: "FileNotFound (FileSystemError)" })
-      ),
-      NoPermissions: jest.fn(msg => new Error(msg)),
-      Unavailable: jest.fn(msg => new Error(msg))
-    }
-    const TextDocumentSaveReason = { Manual: 1, AfterDelay: 2, FocusOut: 3 }
-    const workspace = {
-      textDocuments: [],
-      getConfiguration: jest.fn(() => ({
-        get: jest.fn(() => true),
-        update: jest.fn()
-      })),
-      onDidOpenTextDocument: jest.fn(() => new Disposable())
-    }
-    const commands = { executeCommand: jest.fn() }
-    const Uri = {
-      parse: jest.fn((s: string) => ({
+    }),
+    onDidOpenTextDocument: vi.fn(function () {
+      return new Disposable()
+    })
+  }
+  const commands = { executeCommand: vi.fn() }
+  const Uri = {
+    parse: vi.fn(function (s: string) {
+      return {
         scheme: s.split("://")[0] || "file",
         authority: "",
         path: "/" + (s.split("://")[1] || s),
         toString: () => s
-      }))
-    }
-    return {
-      EventEmitter,
-      FileChangeType,
-      FileType,
-      Disposable,
-      FileSystemError,
-      TextDocumentSaveReason,
-      workspace,
-      commands,
-      Uri,
-      ExtensionContext: class {}
-    }
-  },
-  { virtual: true }
-)
+      }
+    })
+  }
+  return {
+    CancellationError: class CancellationError extends Error {},
+    EventEmitter,
+    FileChangeType,
+    FileType,
+    Disposable,
+    FileSystemError,
+    TextDocumentSaveReason,
+    workspace,
+    commands,
+    Uri,
+    ExtensionContext: class {}
+  }
+})
 
-jest.mock("../adt/conections", () => ({
-  getOrCreateRoot: jest.fn(),
+vi.mock("../adt/conections", () => ({
+  getOrCreateRoot: vi.fn(),
+  getClient: vi.fn(() => ({ transportInfo: transportMocks.transportInfo })),
   ADTSCHEME: "adt"
 }))
 
-jest.mock("../lib", () => ({
-  after: jest.fn(),
-  caughtToString: jest.fn(e => String(e)),
-  log: Object.assign(jest.fn(), { debug: jest.fn() })
+vi.mock("../lib", () => ({
+  after: vi.fn(),
+  caughtToString: vi.fn(function (e) {
+    return String(e)
+  }),
+  log: Object.assign(vi.fn(), { debug: vi.fn() })
 }))
 
-jest.mock("abapfs", () => ({
-  isAbapFile: jest.fn(() => false),
-  isAbapFolder: jest.fn(() => false),
-  isFolder: jest.fn(() => false)
+vi.mock("abapfs", () => ({
+  isAbapFile: vi.fn(function () {
+    return false
+  }),
+  isAbapFolder: vi.fn(function () {
+    return false
+  }),
+  isFolder: vi.fn(function () {
+    return false
+  })
 }))
 
-jest.mock("../listeners", () => ({
-  getSaveReason: jest.fn(),
-  clearSaveReason: jest.fn()
+vi.mock("../listeners", () => ({
+  getSaveReason: vi.fn(),
+  clearSaveReason: vi.fn()
 }))
 
-jest.mock("../adt/AdtTransports", () => ({
-  selectTransportIfNeeded: jest.fn()
+vi.mock("../adt/AdtTransports", () => ({
+  selectTransportIfNeeded: transportMocks.selectTransportIfNeeded,
+  pickTransportForExistingObjectWrite: transportMocks.pickTransportForExistingObjectWrite,
+  trSel: vi.fn((transport: string, cancelled = false) => ({ transport, cancelled }))
 }))
 
-jest.mock("./LocalFsProvider", () => {
-  const LocalFsProvider: any = jest.fn().mockImplementation(() => ({
-    onDidChangeFile: jest.fn(() => ({ event: jest.fn() })),
-    watch: jest.fn(() => ({ dispose: jest.fn() })),
-    stat: jest.fn(),
-    readFile: jest.fn(),
-    readDirectory: jest.fn(),
-    writeFile: jest.fn(),
-    createDirectory: jest.fn(),
-    delete: jest.fn(),
-    rename: jest.fn()
-  }))
-  LocalFsProvider.useLocalStorage = jest.fn(() => false)
+vi.mock("../services/transportIntentService", () => ({
+  TransportIntentService: {
+    get: vi.fn(() => ({
+      claim: transportMocks.claim,
+      succeed: transportMocks.succeed,
+      fail: transportMocks.fail
+    }))
+  }
+}))
+
+vi.mock("./LocalFsProvider", () => {
+  const LocalFsProvider: any = vi.fn().mockImplementation(function () {
+    return {
+      onDidChangeFile: vi.fn(() => ({ event: vi.fn() })),
+      watch: vi.fn(() => ({ dispose: vi.fn() })),
+      stat: vi.fn(),
+      readFile: vi.fn(),
+      readDirectory: vi.fn(),
+      writeFile: vi.fn(),
+      createDirectory: vi.fn(),
+      delete: vi.fn(),
+      rename: vi.fn()
+    }
+  })
+  LocalFsProvider.useLocalStorage = vi.fn(function () {
+    return false
+  })
   return { LocalFsProvider }
 })
 
-jest.mock("abap-adt-api", () => ({ isHttpError: jest.fn() }))
-jest.mock("../services/writePolicy", () => ({
-  assertWriteAllowed: jest.fn(),
-  targetFromObject: jest.fn()
+vi.mock("abap-adt-api", () => ({ isHttpError: vi.fn() }))
+vi.mock("../services/writePolicy", () => ({
+  assertWriteAllowed: vi.fn(),
+  targetFromObject: vi.fn()
 }))
-jest.mock("abapfs/out/lockManager", () => ({ ReloginError: { isReloginError: jest.fn() } }))
-jest.mock("../services/funMessenger", () => ({
+vi.mock("abapfs/src/lockManager", () => ({ ReloginError: { isReloginError: vi.fn() } }))
+vi.mock("../services/funMessenger", () => ({
   funWindow: {
-    showInformationMessage: jest.fn(),
-    showWarningMessage: jest.fn(),
+    showInformationMessage: vi.fn(),
+    showWarningMessage: vi.fn(),
     visibleTextEditors: []
   }
 }))
 
 import { FsProvider } from "./FsProvider"
 import { LocalFsProvider as _LocalFsProvider } from "./LocalFsProvider"
-const LocalFsProvider = _LocalFsProvider as any
+// vi.mock replaced this class with mock fns; type it as a Mocked class for the test call sites.
+const LocalFsProvider = _LocalFsProvider as unknown as Mocked<typeof _LocalFsProvider>
 import * as vscode from "vscode"
-import { getOrCreateRoot } from "../adt/conections"
-import { isAbapFile } from "abapfs"
-import { selectTransportIfNeeded } from "../adt/AdtTransports"
 import { assertWriteAllowed, targetFromObject } from "../services/writePolicy"
-
-const mockIsAbapFile = isAbapFile as unknown as jest.Mock
+import * as __$mock_adt_conections from "../adt/conections"
+import * as __$mock_abapfs from "abapfs"
+import type { Mocked, Mock } from "vitest"
 
 const makeUri = (path = "/test", scheme = "adt", authority = "host") =>
   ({
@@ -133,9 +173,9 @@ const makeUri = (path = "/test", scheme = "adt", authority = "host") =>
 const makeContext = () => {
   const provider = new (LocalFsProvider as any)()
   return {
-    subscriptions: [] as { push: jest.Mock }[],
+    subscriptions: [] as { push: Mock }[],
     _provider: provider,
-    push: jest.fn()
+    push: vi.fn()
   } as any
 }
 
@@ -149,23 +189,35 @@ describe("FsProvider", () => {
   let context: any
 
   beforeEach(() => {
-    jest.clearAllMocks()
+    vi.clearAllMocks()
     resetFsProvider()
     context = {
-      subscriptions: { push: jest.fn() }
+      subscriptions: { push: vi.fn() }
     }
     // Mock localProvider.onDidChangeFile to return a function
-    ;(LocalFsProvider as jest.Mock).mockImplementation(() => ({
-      onDidChangeFile: jest.fn(),
-      watch: jest.fn(() => ({ dispose: jest.fn() })),
-      stat: jest.fn(),
-      readFile: jest.fn(),
-      readDirectory: jest.fn(),
-      writeFile: jest.fn(),
-      createDirectory: jest.fn(),
-      delete: jest.fn(),
-      rename: jest.fn()
-    }))
+    ;(LocalFsProvider as unknown as Mock).mockImplementation(function () {
+      return {
+        onDidChangeFile: vi.fn(),
+        watch: vi.fn(() => ({ dispose: vi.fn() })),
+        stat: vi.fn(),
+        readFile: vi.fn(),
+        readDirectory: vi.fn(),
+        writeFile: vi.fn(),
+        createDirectory: vi.fn(),
+        delete: vi.fn(),
+        rename: vi.fn()
+      }
+    })
+    transportMocks.claim.mockReturnValue(undefined)
+    transportMocks.selectTransportIfNeeded.mockResolvedValue({
+      cancelled: false,
+      transport: "DEVK900001"
+    })
+    transportMocks.pickTransportForExistingObjectWrite.mockResolvedValue({
+      cancelled: false,
+      transport: "DEVK900123"
+    })
+    transportMocks.transportInfo.mockResolvedValue({ DLVUNIT: "LOCAL" })
   })
 
   describe("FsProvider.get (singleton)", () => {
@@ -186,7 +238,7 @@ describe("FsProvider", () => {
 
     it("returns existing instance even if new context provided", () => {
       const a = FsProvider.get(context)
-      const b = FsProvider.get({ subscriptions: { push: jest.fn() } } as any)
+      const b = FsProvider.get({ subscriptions: { push: vi.fn() } } as any)
       expect(a).toBe(b)
     })
   })
@@ -200,10 +252,12 @@ describe("FsProvider", () => {
 
   describe("watch", () => {
     it("delegates to localProvider when useLocalStorage returns true", () => {
-      ;(LocalFsProvider.useLocalStorage as jest.Mock).mockReturnValue(true)
+      ;(LocalFsProvider.useLocalStorage as Mock).mockReturnValue(true)
       const instance = FsProvider.get(context)
       const uri = makeUri("/.hidden")
-      const mockWatch = jest.fn(() => ({ dispose: jest.fn() }))
+      const mockWatch = vi.fn(function () {
+        return { dispose: vi.fn() }
+      })
       ;(instance as any).localProvider.watch = mockWatch
 
       instance.watch(uri, { recursive: false, excludes: [] })
@@ -212,7 +266,7 @@ describe("FsProvider", () => {
     })
 
     it("returns a no-op Disposable for remote URIs", () => {
-      ;(LocalFsProvider.useLocalStorage as jest.Mock).mockReturnValue(false)
+      ;(LocalFsProvider.useLocalStorage as Mock).mockReturnValue(false)
       const instance = FsProvider.get(context)
       const uri = makeUri("/sap/bc/adt/program")
 
@@ -225,7 +279,7 @@ describe("FsProvider", () => {
   describe("notifyChanges", () => {
     it("fires the event emitter with changes", () => {
       const instance = FsProvider.get(context)
-      const spy = jest.spyOn((instance as any).pEventEmitter, "fire")
+      const spy = vi.spyOn((instance as any).pEventEmitter, "fire")
       const changes = [{ type: 2, uri: makeUri("/changed") }]
 
       instance.notifyChanges(changes as any)
@@ -236,9 +290,9 @@ describe("FsProvider", () => {
 
   describe("createDirectory", () => {
     it("delegates to localProvider for local URIs", () => {
-      ;(LocalFsProvider.useLocalStorage as jest.Mock).mockReturnValue(true)
+      ;(LocalFsProvider.useLocalStorage as Mock).mockReturnValue(true)
       const instance = FsProvider.get(context)
-      const mockCreate = jest.fn()
+      const mockCreate = vi.fn()
       ;(instance as any).localProvider.createDirectory = mockCreate
 
       const uri = makeUri("/.hidden")
@@ -248,7 +302,7 @@ describe("FsProvider", () => {
     })
 
     it("throws NoPermissions for remote URIs", () => {
-      ;(LocalFsProvider.useLocalStorage as jest.Mock).mockReturnValue(false)
+      ;(LocalFsProvider.useLocalStorage as Mock).mockReturnValue(false)
       const instance = FsProvider.get(context)
 
       const uri = makeUri("/sap/bc/adt/program")
@@ -258,9 +312,9 @@ describe("FsProvider", () => {
 
   describe("rename", () => {
     it("delegates to localProvider for local URIs", () => {
-      ;(LocalFsProvider.useLocalStorage as jest.Mock).mockReturnValue(true)
+      ;(LocalFsProvider.useLocalStorage as Mock).mockReturnValue(true)
       const instance = FsProvider.get(context)
-      const mockRename = jest.fn()
+      const mockRename = vi.fn()
       ;(instance as any).localProvider.rename = mockRename
 
       const oldUri = makeUri("/.hidden")
@@ -271,7 +325,7 @@ describe("FsProvider", () => {
     })
 
     it("throws for remote URIs", () => {
-      ;(LocalFsProvider.useLocalStorage as jest.Mock).mockReturnValue(false)
+      ;(LocalFsProvider.useLocalStorage as Mock).mockReturnValue(false)
       const instance = FsProvider.get(context)
 
       const oldUri = makeUri("/old")
@@ -282,10 +336,10 @@ describe("FsProvider", () => {
 
   describe("readFile", () => {
     it("delegates to localProvider for local URIs", async () => {
-      ;(LocalFsProvider.useLocalStorage as jest.Mock).mockReturnValue(true)
+      ;(LocalFsProvider.useLocalStorage as Mock).mockReturnValue(true)
       const instance = FsProvider.get(context)
       const content = new Uint8Array([72, 101, 108, 108, 111])
-      const mockReadFile = jest.fn().mockResolvedValue(content)
+      const mockReadFile = vi.fn().mockResolvedValue(content)
       ;(instance as any).localProvider.readFile = mockReadFile
 
       const uri = makeUri("/.hidden")
@@ -296,11 +350,13 @@ describe("FsProvider", () => {
     })
 
     it("throws Unavailable when no ABAP file found", async () => {
-      ;(LocalFsProvider.useLocalStorage as jest.Mock).mockReturnValue(false)
-      ;(getOrCreateRoot as jest.Mock).mockResolvedValue({
-        getNodeAsync: jest.fn().mockResolvedValue(null)
+      ;(LocalFsProvider.useLocalStorage as Mock).mockReturnValue(false)
+      const { getOrCreateRoot } = __$mock_adt_conections
+      const { isAbapFile } = __$mock_abapfs
+      ;(getOrCreateRoot as Mock).mockResolvedValue({
+        getNodeAsync: vi.fn().mockResolvedValue(null)
       })
-      mockIsAbapFile.mockReturnValue(false)
+      ;(isAbapFile as unknown as Mock).mockReturnValue(false)
 
       const instance = FsProvider.get(context)
       const uri = makeUri("/sap/bc/adt/prog")
@@ -311,10 +367,10 @@ describe("FsProvider", () => {
 
   describe("stat", () => {
     it("delegates to localProvider for local URIs", async () => {
-      ;(LocalFsProvider.useLocalStorage as jest.Mock).mockReturnValue(true)
+      ;(LocalFsProvider.useLocalStorage as Mock).mockReturnValue(true)
       const instance = FsProvider.get(context)
       const mockStat = { type: 1, ctime: 0, mtime: 0, size: 100 }
-      const mockStatFn = jest.fn().mockResolvedValue(mockStat)
+      const mockStatFn = vi.fn().mockResolvedValue(mockStat)
       ;(instance as any).localProvider.stat = mockStatFn
 
       const uri = makeUri("/.hidden")
@@ -324,9 +380,10 @@ describe("FsProvider", () => {
     })
 
     it("throws FileNotFound when node not found", async () => {
-      ;(LocalFsProvider.useLocalStorage as jest.Mock).mockReturnValue(false)
-      ;(getOrCreateRoot as jest.Mock).mockResolvedValue({
-        getNodeAsync: jest.fn().mockResolvedValue(null)
+      ;(LocalFsProvider.useLocalStorage as Mock).mockReturnValue(false)
+      const { getOrCreateRoot } = __$mock_adt_conections
+      ;(getOrCreateRoot as Mock).mockResolvedValue({
+        getNodeAsync: vi.fn().mockResolvedValue(null)
       })
 
       const instance = FsProvider.get(context)
@@ -336,31 +393,191 @@ describe("FsProvider", () => {
     })
   })
 
+  describe("writeFile transport intents", () => {
+    function writableRoot() {
+      const node = {
+        mtime: 1,
+        object: { contentsPath: vi.fn(() => "/object/source/main") },
+        write: vi.fn().mockResolvedValue(undefined)
+      }
+      const lockManager = {
+        finalStatus: vi.fn().mockResolvedValue({ status: "unlocked" }),
+        requestLock: vi.fn().mockResolvedValue({ status: "locked", LOCK_HANDLE: "HANDLE" }),
+        lockStatus: vi.fn(() => ({ status: "locked", LOCK_HANDLE: "HANDLE" })),
+        requestUnlock: vi.fn().mockResolvedValue(undefined)
+      }
+      return {
+        node,
+        root: {
+          getNodeAsync: vi.fn().mockResolvedValue(node),
+          lockManager
+        }
+      }
+    }
+
+    it("preserves the interactive picker when there is no matching intent", async () => {
+      const { root, node } = writableRoot()
+      ;(__$mock_adt_conections.getOrCreateRoot as Mock).mockResolvedValue(root)
+      ;(__$mock_abapfs.isAbapFile as unknown as Mock).mockReturnValue(true)
+      const instance = FsProvider.get(context)
+      const uri = makeUri("/object/source/main", "adt", "DEV100")
+
+      await instance.writeFile(uri, Buffer.from("REPORT ztest.", "utf8"))
+
+      expect(transportMocks.selectTransportIfNeeded).toHaveBeenCalledWith(uri)
+      expect(transportMocks.pickTransportForExistingObjectWrite).not.toHaveBeenCalled()
+      expect(node.write).toHaveBeenCalledWith("REPORT ztest.", "HANDLE", "DEVK900001")
+    })
+
+    it.each(["REPORT zexample.", "WRITE 'café 日本語 '.", "", "line one\r\nline two\r\n"])(
+      "decodes plain Uint8Array writes as UTF-8: %s",
+      async source => {
+        const { root, node } = writableRoot()
+        vi.mocked(__$mock_adt_conections.getOrCreateRoot).mockResolvedValue(root as never)
+        vi.mocked(__$mock_abapfs.isAbapFile).mockReturnValue(true)
+        const encoded = new TextEncoder().encode(source)
+        // A view with nonzero offset must not write bytes outside its bounds.
+        const backing = new Uint8Array(encoded.length + 2)
+        backing.set(encoded, 1)
+        await FsProvider.get(context).writeFile(makeUri(), backing.subarray(1, -1))
+        expect(node.write).toHaveBeenCalledWith(source, "HANDLE", "DEVK900001")
+      }
+    )
+
+    it("claims before resolving the root and uses the exact existing-object resolver", async () => {
+      const intent = {
+        intentId: "intent-1",
+        transportChoice: { type: "existing", number: "DEVK900123" }
+      }
+      transportMocks.claim.mockReturnValue(intent)
+      const { root, node } = writableRoot()
+      ;(__$mock_adt_conections.getOrCreateRoot as Mock).mockImplementation(async () => {
+        expect(transportMocks.claim).toHaveBeenCalled()
+        return root
+      })
+      ;(__$mock_abapfs.isAbapFile as unknown as Mock).mockReturnValue(true)
+      const instance = FsProvider.get(context)
+
+      await instance.writeFile(
+        makeUri("/object/source/main", "adt", "DEV100"),
+        Buffer.from("REPORT ztest.", "utf8")
+      )
+
+      expect(transportMocks.selectTransportIfNeeded).not.toHaveBeenCalled()
+      expect(transportMocks.pickTransportForExistingObjectWrite).toHaveBeenCalledWith(
+        expect.anything(),
+        intent.transportChoice,
+        "/object/source/main"
+      )
+      expect(node.write).toHaveBeenCalledWith("REPORT ztest.", "HANDLE", "DEVK900123")
+      expect(transportMocks.succeed).toHaveBeenCalledWith("intent-1", "DEVK900123")
+    })
+
+    it("normalizes the intent connection before obtaining the ADT client", async () => {
+      transportMocks.claim.mockReturnValue({
+        intentId: "intent-1",
+        transportChoice: { type: "existing", number: "DEVK900123" }
+      })
+      const { root } = writableRoot()
+      ;(__$mock_adt_conections.getOrCreateRoot as Mock).mockResolvedValue(root)
+      ;(__$mock_abapfs.isAbapFile as unknown as Mock).mockReturnValue(true)
+
+      await FsProvider.get(context).writeFile(
+        makeUri("/object/source/main", "adt", "DEV100"),
+        Buffer.from("REPORT ztest.", "utf8")
+      )
+
+      expect(__$mock_adt_conections.getClient).toHaveBeenCalledWith("dev100")
+    })
+
+    it("verifies a local intent at the write boundary and ignores transport selection", async () => {
+      transportMocks.claim.mockReturnValue({
+        intentId: "intent-local",
+        transportChoice: { type: "local" }
+      })
+      const { root, node } = writableRoot()
+      ;(__$mock_adt_conections.getOrCreateRoot as Mock).mockResolvedValue(root)
+      ;(__$mock_abapfs.isAbapFile as unknown as Mock).mockReturnValue(true)
+
+      await FsProvider.get(context).writeFile(
+        makeUri("/object/source/main", "adt", "DEV100"),
+        Buffer.from("REPORT ztest.", "utf8")
+      )
+
+      expect(transportMocks.transportInfo).toHaveBeenCalledWith("/object/source/main", "", "")
+      expect(node.write).toHaveBeenCalledWith("REPORT ztest.", "HANDLE", "")
+      expect(transportMocks.succeed).toHaveBeenCalledWith("intent-local", "")
+    })
+
+    it("rejects a local intent if the object is no longer local", async () => {
+      transportMocks.claim.mockReturnValue({
+        intentId: "intent-local",
+        transportChoice: { type: "local" }
+      })
+      transportMocks.transportInfo.mockResolvedValue({ DLVUNIT: "HOME" })
+      const { root, node } = writableRoot()
+      ;(__$mock_adt_conections.getOrCreateRoot as Mock).mockResolvedValue(root)
+      ;(__$mock_abapfs.isAbapFile as unknown as Mock).mockReturnValue(true)
+
+      await expect(
+        FsProvider.get(context).writeFile(
+          makeUri("/object/source/main", "adt", "DEV100"),
+          Buffer.from("REPORT ztest.", "utf8")
+        )
+      ).rejects.toThrow(/no longer refers to a local object/)
+
+      expect(node.write).not.toHaveBeenCalled()
+      expect(transportMocks.fail).toHaveBeenCalledWith("intent-local", expect.any(Error), undefined)
+    })
+
+    it("completes an intent as failed when the SAP write fails", async () => {
+      transportMocks.claim.mockReturnValue({
+        intentId: "intent-1",
+        transportChoice: { type: "existing", number: "DEVK900123" }
+      })
+      const { root, node } = writableRoot()
+      node.write.mockRejectedValue(new Error("SAP rejected write"))
+      ;(__$mock_adt_conections.getOrCreateRoot as Mock).mockResolvedValue(root)
+      ;(__$mock_abapfs.isAbapFile as unknown as Mock).mockReturnValue(true)
+
+      await expect(
+        FsProvider.get(context).writeFile(
+          makeUri("/object/source/main", "adt", "DEV100"),
+          Buffer.from("REPORT ztest.", "utf8")
+        )
+      ).rejects.toThrow("SAP rejected write")
+
+      expect(transportMocks.succeed).not.toHaveBeenCalled()
+      expect(transportMocks.fail).toHaveBeenCalledWith("intent-1", expect.any(Error), "DEVK900123")
+      expect(root.lockManager.requestUnlock).toHaveBeenCalledWith("/object/source/main", true)
+    })
+  })
+
   describe("write policy", () => {
     const denied = Object.assign(new Error("Blocked by ABAP FS write policy"), {
       name: "WritePolicyError"
     })
 
     const setup = () => {
-      const node = { object: { name: "ZCL_X" }, write: jest.fn(), delete: jest.fn() }
+      const node = { object: { name: "ZCL_X" }, write: vi.fn(), delete: vi.fn() }
       const lockManager = {
-        finalStatus: jest.fn().mockResolvedValue({ status: "unlocked" }),
-        requestLock: jest.fn().mockResolvedValue({ status: "locked", LOCK_HANDLE: "H" }),
-        requestUnlock: jest.fn().mockResolvedValue({ status: "unlocked" }),
-        lockStatus: jest.fn().mockReturnValue({ status: "locked", LOCK_HANDLE: "H" })
+        finalStatus: vi.fn().mockResolvedValue({ status: "unlocked" }),
+        requestLock: vi.fn().mockResolvedValue({ status: "locked", LOCK_HANDLE: "H" }),
+        requestUnlock: vi.fn().mockResolvedValue({ status: "unlocked" }),
+        lockStatus: vi.fn().mockReturnValue({ status: "locked", LOCK_HANDLE: "H" })
       }
-      const root = { getNodeAsync: jest.fn().mockResolvedValue(node), lockManager }
-      ;(LocalFsProvider.useLocalStorage as jest.Mock).mockReturnValue(false)
-      ;(getOrCreateRoot as jest.Mock).mockResolvedValue(root)
-      mockIsAbapFile.mockReturnValue(true)
-      ;(selectTransportIfNeeded as jest.Mock).mockResolvedValue({ cancelled: false, transport: "" })
-      ;(targetFromObject as jest.Mock).mockResolvedValue({ name: "ZCL_X" })
+      const root = { getNodeAsync: vi.fn().mockResolvedValue(node), lockManager }
+      ;(LocalFsProvider.useLocalStorage as Mock).mockReturnValue(false)
+      ;(__$mock_adt_conections.getOrCreateRoot as Mock).mockResolvedValue(root)
+      ;(__$mock_abapfs.isAbapFile as unknown as Mock).mockReturnValue(true)
+      transportMocks.selectTransportIfNeeded.mockResolvedValue({ cancelled: false, transport: "" })
+      ;(targetFromObject as Mock).mockResolvedValue({ name: "ZCL_X" })
       return { node, lockManager, instance: FsProvider.get(context) }
     }
 
     it("writeFile rejects a denied target without locking or writing", async () => {
       const { node, lockManager, instance } = setup()
-      ;(assertWriteAllowed as jest.Mock).mockRejectedValue(denied)
+      ;(assertWriteAllowed as Mock).mockRejectedValueOnce(denied)
 
       await expect(instance.writeFile(makeUri("/zcl_x"), Buffer.from("x"))).rejects.toBe(denied)
 
@@ -370,9 +587,22 @@ describe("FsProvider", () => {
       expect(node.write).not.toHaveBeenCalled()
     })
 
+    it("writeFile fails a claimed transport intent when the target is denied", async () => {
+      const { instance } = setup()
+      transportMocks.claim.mockReturnValue({
+        intentId: "intent-1",
+        transportChoice: { type: "existing", number: "DEVK900123" }
+      })
+      vi.mocked(assertWriteAllowed).mockRejectedValueOnce(denied)
+
+      await expect(instance.writeFile(makeUri("/zcl_x"), Buffer.from("x"))).rejects.toBe(denied)
+
+      expect(transportMocks.fail).toHaveBeenCalledWith("intent-1", denied, undefined)
+    })
+
     it("writeFile writes an allowed target", async () => {
       const { node, lockManager, instance } = setup()
-      ;(assertWriteAllowed as jest.Mock).mockResolvedValue(undefined)
+      ;(assertWriteAllowed as Mock).mockResolvedValue(undefined)
 
       await instance.writeFile(makeUri("/zcl_x"), Buffer.from("x"))
 
@@ -382,7 +612,7 @@ describe("FsProvider", () => {
 
     it("delete rejects a denied target without locking or deleting", async () => {
       const { node, lockManager, instance } = setup()
-      ;(assertWriteAllowed as jest.Mock).mockRejectedValue(denied)
+      ;(assertWriteAllowed as Mock).mockRejectedValueOnce(denied)
 
       await expect(instance.delete(makeUri("/zcl_x"), { recursive: false })).rejects.toThrow(
         /write policy/

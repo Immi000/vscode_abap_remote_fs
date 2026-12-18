@@ -1,7 +1,8 @@
-jest.mock("vscode", () => ({}), { virtual: true })
-jest.mock("../lib", () => ({ log: jest.fn() }))
-jest.mock("./AdtTransports", () => ({ selectTransport: jest.fn() }))
-jest.mock("abap-adt-api", () => ({
+vi.mock("vscode", () => ({}))
+vi.mock("../lib", () => ({ log: vi.fn() }))
+vi.mock("./AdtTransports", () => ({ selectTransport: vi.fn() }))
+vi.mock("abap-adt-api", () => ({
+  session_types: { stateful: "stateful", stateless: "stateless" },
   ADTClient: {
     textElementsUrl: (objectType: string, objectName: string) => {
       const normalized = objectName.replace(/∕/g, "/")
@@ -13,13 +14,13 @@ jest.mock("abap-adt-api", () => ({
       if (upperType.startsWith("FUGR")) return `/sap/bc/adt/textelements/functiongroups/${encoded}`
       return `/sap/bc/adt/textelements/programs/${encoded}`
     },
-    lock: jest.fn(),
-    unLock: jest.fn(),
-    getTextElements: jest.fn()
+    lock: vi.fn(),
+    unLock: vi.fn(),
+    getTextElements: vi.fn()
   }
 }))
-jest.mock("../services/abapCopilotLogger", () => ({
-  logCommands: { info: jest.fn() }
+vi.mock("../services/abapCopilotLogger", () => ({
+  logCommands: { info: vi.fn() }
 }))
 
 import {
@@ -31,14 +32,16 @@ import {
   getTextElements,
   getTextElementsSafe,
   lockTextElements,
-  ObjectInfo,
-  TextElement
+  type ObjectInfo,
+  type TextElement,
+  updateTextElementsWithTransport
 } from "./textElements"
+import { selectTransport } from "./AdtTransports"
 
 // We also need to test the exported async functions - need to mock ADTClient
 const makeClient = (overrides: Record<string, any> = {}) => ({
   httpClient: {
-    request: jest.fn().mockResolvedValue({ body: "" })
+    request: vi.fn().mockResolvedValue({ body: "" })
   },
   ...overrides
 })
@@ -227,9 +230,7 @@ describe("getTransportObjectPathFromObjectInfo", () => {
 
 describe("getTextElements (async)", () => {
   it("calls getTextElements with the correct URL and section", async () => {
-    const getTextElementsFn = jest
-      .fn()
-      .mockResolvedValue({ textElements: [], programName: "ZPROG" })
+    const getTextElementsFn = vi.fn().mockResolvedValue({ textElements: [], programName: "ZPROG" })
     const client: any = { getTextElements: getTextElementsFn }
     const result = await getTextElements(client, "ZPROG")
     expect(getTextElementsFn).toHaveBeenCalledWith(
@@ -240,9 +241,7 @@ describe("getTextElements (async)", () => {
   })
 
   it("passes non-symbol categories through to the ADT client", async () => {
-    const getTextElementsFn = jest
-      .fn()
-      .mockResolvedValue({ textElements: [], programName: "ZPROG" })
+    const getTextElementsFn = vi.fn().mockResolvedValue({ textElements: [], programName: "ZPROG" })
     const client: any = { getTextElements: getTextElementsFn }
 
     await getTextElements(client, "ZPROG", undefined, "selections")
@@ -254,14 +253,14 @@ describe("getTextElements (async)", () => {
   })
 
   it("returns empty array on 404", async () => {
-    const getTextElementsFn = jest.fn().mockRejectedValue({ response: { status: 404 } })
+    const getTextElementsFn = vi.fn().mockRejectedValue({ response: { status: 404 } })
     const client: any = { getTextElements: getTextElementsFn }
     const result = await getTextElements(client, "ZMISSING")
     expect(result.textElements).toEqual([])
   })
 
   it("re-throws non-404 errors", async () => {
-    const getTextElementsFn = jest
+    const getTextElementsFn = vi
       .fn()
       .mockRejectedValue({ response: { status: 500 }, message: "Server error" })
     const client: any = { getTextElements: getTextElementsFn }
@@ -276,7 +275,7 @@ describe("getTextElements (async)", () => {
         { id: "002", text: "Output Mode", maxLength: 21 }
       ]
     }
-    const getTextElementsFn = jest.fn().mockResolvedValue(expected)
+    const getTextElementsFn = vi.fn().mockResolvedValue(expected)
     const client: any = { getTextElements: getTextElementsFn }
     const result = await getTextElements(client, "ZPROG")
     expect(result.textElements).toHaveLength(2)
@@ -291,19 +290,19 @@ describe("getTextElements (async)", () => {
 
 describe("getTextElementsSafe", () => {
   it("throws on empty object name", async () => {
-    const client: any = { httpClient: { request: jest.fn() } }
+    const client: any = { httpClient: { request: vi.fn() } }
     await expect(getTextElementsSafe(client, "")).rejects.toThrow("Object name is required")
   })
 
   it("throws on whitespace-only object name", async () => {
-    const client: any = { httpClient: { request: jest.fn() } }
+    const client: any = { httpClient: { request: vi.fn() } }
     await expect(getTextElementsSafe(client, "   ")).rejects.toThrow("Object name is required")
   })
 })
 
 describe("lockTextElements (async)", () => {
   it("calls connection.lock with the correct URL and MODIFY access mode", async () => {
-    const lockFn = jest.fn().mockResolvedValue({ LOCK_HANDLE: "HANDLE123" })
+    const lockFn = vi.fn().mockResolvedValue({ LOCK_HANDLE: "HANDLE123" })
     const client: any = { lock: lockFn }
     const result = await lockTextElements(client, "ZPROG")
     expect(lockFn).toHaveBeenCalledWith(
@@ -314,7 +313,7 @@ describe("lockTextElements (async)", () => {
   })
 
   it("maps AdtLock fields to LockResult", async () => {
-    const lockFn = jest.fn().mockResolvedValue({
+    const lockFn = vi.fn().mockResolvedValue({
       LOCK_HANDLE: "HANDLE456",
       CORRUSER: "DEVUSER",
       CORRNR: "TR123456",
@@ -333,8 +332,376 @@ describe("lockTextElements (async)", () => {
   })
 
   it("re-throws on lock failure", async () => {
-    const lockFn = jest.fn().mockRejectedValue(new Error("Connection refused"))
+    const lockFn = vi.fn().mockRejectedValue(new Error("Connection refused"))
     const client: any = { lock: lockFn }
     await expect(lockTextElements(client, "ZPROG")).rejects.toThrow("Failed to lock text elements")
+  })
+})
+
+describe("updateTextElementsWithTransport", () => {
+  const url = "/sap/bc/adt/textelements/programs/zreport"
+  const makeWriteClient = (lockOverrides: Record<string, any> = {}): any => ({
+    lock: vi.fn().mockResolvedValue({
+      LOCK_HANDLE: "LOCK1",
+      IS_LOCAL: "",
+      CORRNR: "TR100",
+      ...lockOverrides
+    }),
+    unLock: vi.fn().mockResolvedValue(undefined),
+    setTextElements: vi.fn().mockResolvedValue(undefined),
+    activate: vi.fn().mockResolvedValue(undefined)
+  })
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it("writes elements with the lock transport, then unlocks and activates", async () => {
+    const client = makeWriteClient()
+    await updateTextElementsWithTransport(
+      client,
+      "ZREPORT",
+      [{ id: "001", text: "Hello" }],
+      "PROGRAM",
+      "symbols"
+    )
+
+    expect(client.setTextElements).toHaveBeenCalledWith(
+      url,
+      "symbols",
+      [expect.objectContaining({ id: "001", text: "Hello" })],
+      "LOCK1",
+      "TR100"
+    )
+    expect(client.unLock).toHaveBeenCalledWith(url, "LOCK1")
+    expect(client.activate).toHaveBeenCalledWith("ZREPORT", url)
+    expect(selectTransport).not.toHaveBeenCalled()
+  })
+
+  it.each(["stateless", "stateful"])("restores %s mode after a stateful write", async mode => {
+    const client = makeWriteClient()
+    client.stateful = mode
+    for (const operation of ["lock", "setTextElements", "unLock", "activate"]) {
+      const implementation = client[operation].getMockImplementation()!
+      client[operation].mockImplementation(async (...args: unknown[]) => {
+        expect(client.stateful).toBe("stateful")
+        return implementation(...args)
+      })
+    }
+
+    await updateTextElementsWithTransport(client, "ZREPORT", [{ id: "001", text: "Hello" }])
+
+    expect(client.stateful).toBe(mode)
+  })
+
+  it.each(["lock", "setTextElements", "activate"])(
+    "restores the previous mode when %s fails, after any unlock cleanup",
+    async operation => {
+      const client = makeWriteClient()
+      client.stateful = "stateless"
+      client[operation].mockRejectedValue(new Error("Write failed"))
+      client.unLock.mockImplementation(async () => {
+        expect(client.stateful).toBe("stateful")
+      })
+
+      await expect(
+        updateTextElementsWithTransport(client, "ZREPORT", [{ id: "001", text: "Hello" }])
+      ).rejects.toThrow("Write failed")
+
+      expect(client.stateful).toBe("stateless")
+    }
+  )
+
+  it("writes selection texts without adding a symbol maxLength", async () => {
+    const client = makeWriteClient()
+    await updateTextElementsWithTransport(
+      client,
+      "ZREPORT",
+      [{ id: "P_NAME", text: "Name" }],
+      "PROGRAM",
+      "selections"
+    )
+
+    expect(client.setTextElements).toHaveBeenCalledWith(
+      url,
+      "selections",
+      [{ id: "P_NAME", text: "Name" }],
+      "LOCK1",
+      "TR100"
+    )
+  })
+
+  it("accepts blank text on existing elements so unrelated writes are not blocked", async () => {
+    const client = makeWriteClient()
+    await updateTextElementsWithTransport(
+      client,
+      "ZREPORT",
+      [
+        { id: "001", text: "" },
+        { id: "002", text: "Keep" }
+      ],
+      "PROGRAM",
+      "symbols"
+    )
+
+    expect(client.setTextElements).toHaveBeenCalledWith(
+      url,
+      "symbols",
+      [
+        expect.objectContaining({ id: "001", text: "" }),
+        expect.objectContaining({ id: "002", text: "Keep" })
+      ],
+      "LOCK1",
+      "TR100"
+    )
+  })
+
+  it("accepts an empty list so deleting every element writes an empty set", async () => {
+    const client = makeWriteClient()
+    await updateTextElementsWithTransport(client, "ZREPORT", [], "PROGRAM", "symbols")
+
+    expect(client.setTextElements).toHaveBeenCalledWith(url, "symbols", [], "LOCK1", "TR100")
+  })
+
+  it("derives symbol maxLength from text length when not provided", async () => {
+    const client = makeWriteClient()
+    await updateTextElementsWithTransport(
+      client,
+      "ZREPORT",
+      [{ id: "001", text: "x".repeat(50) }],
+      "PROGRAM",
+      "symbols"
+    )
+
+    expect(client.setTextElements).toHaveBeenCalledWith(
+      url,
+      "symbols",
+      [expect.objectContaining({ id: "001", maxLength: 50 })],
+      "LOCK1",
+      "TR100"
+    )
+  })
+
+  it("rejects non-string text before locking", async () => {
+    const client = makeWriteClient()
+    await expect(
+      updateTextElementsWithTransport(
+        client,
+        "ZREPORT",
+        [{ id: "001", text: undefined as any }],
+        "PROGRAM",
+        "symbols"
+      )
+    ).rejects.toThrow("Each text element must have valid text")
+
+    expect(client.lock).not.toHaveBeenCalled()
+  })
+
+  it("rejects duplicate IDs ignoring case before locking", async () => {
+    const client = makeWriteClient()
+    await expect(
+      updateTextElementsWithTransport(
+        client,
+        "ZREPORT",
+        [
+          { id: "abc", text: "x" },
+          { id: "ABC", text: "y" }
+        ],
+        "PROGRAM",
+        "symbols"
+      )
+    ).rejects.toThrow("Duplicate text element ID: ABC")
+
+    expect(client.lock).not.toHaveBeenCalled()
+  })
+
+  it("rejects symbol text longer than its maxLength", async () => {
+    const client = makeWriteClient()
+    await expect(
+      updateTextElementsWithTransport(
+        client,
+        "ZREPORT",
+        [{ id: "001", text: "abcdef", maxLength: 3 }],
+        "PROGRAM",
+        "symbols"
+      )
+    ).rejects.toThrow("Text length exceeds maxLength for element 001: 6 > 3")
+  })
+
+  it("rejects symbol maxLength outside 1 to 255", async () => {
+    const client = makeWriteClient()
+    await expect(
+      updateTextElementsWithTransport(
+        client,
+        "ZREPORT",
+        [{ id: "001", text: "abc", maxLength: 300 }],
+        "PROGRAM",
+        "symbols"
+      )
+    ).rejects.toThrow("Invalid maxLength for element 001")
+  })
+
+  it("asks for a transport when the lock has none and the object is not local", async () => {
+    vi.mocked(selectTransport).mockResolvedValue({ cancelled: false, transport: "TR200" } as any)
+    const client = makeWriteClient({ CORRNR: undefined })
+
+    await updateTextElementsWithTransport(
+      client,
+      "ZREPORT",
+      [{ id: "001", text: "Hello" }],
+      "PROGRAM",
+      "symbols"
+    )
+
+    expect(selectTransport).toHaveBeenCalledWith(url, "", client, false, "", "")
+    expect(client.setTextElements).toHaveBeenCalledWith(
+      url,
+      "symbols",
+      [expect.objectContaining({ id: "001" })],
+      "LOCK1",
+      "TR200"
+    )
+  })
+
+  it("does not ask for a transport for local objects", async () => {
+    const client = makeWriteClient({ CORRNR: undefined, IS_LOCAL: "X" })
+
+    await updateTextElementsWithTransport(
+      client,
+      "ZREPORT",
+      [{ id: "001", text: "Hello" }],
+      "PROGRAM",
+      "symbols"
+    )
+
+    expect(selectTransport).not.toHaveBeenCalled()
+    expect(client.setTextElements).toHaveBeenCalledWith(
+      url,
+      "symbols",
+      [expect.objectContaining({ id: "001" })],
+      "LOCK1",
+      undefined
+    )
+  })
+
+  it("aborts and unlocks when transport selection is cancelled", async () => {
+    vi.mocked(selectTransport).mockResolvedValue({ cancelled: true } as any)
+    const client = makeWriteClient({ CORRNR: undefined })
+
+    await expect(
+      updateTextElementsWithTransport(
+        client,
+        "ZREPORT",
+        [{ id: "001", text: "Hello" }],
+        "PROGRAM",
+        "symbols"
+      )
+    ).rejects.toThrow("Transport selection was cancelled")
+
+    expect(client.setTextElements).not.toHaveBeenCalled()
+    expect(client.unLock).toHaveBeenCalledWith(url, "LOCK1")
+  })
+
+  it("unlocks when the write fails", async () => {
+    const client = makeWriteClient()
+    client.setTextElements = vi.fn().mockRejectedValue(new Error("boom"))
+
+    await expect(
+      updateTextElementsWithTransport(
+        client,
+        "ZREPORT",
+        [{ id: "001", text: "Hello" }],
+        "PROGRAM",
+        "symbols"
+      )
+    ).rejects.toThrow("Failed to set text elements for ZREPORT: boom")
+
+    expect(client.unLock).toHaveBeenCalledWith(url, "LOCK1")
+    expect(client.activate).not.toHaveBeenCalled()
+  })
+
+  it("does not unlock when the lock itself fails", async () => {
+    const client = makeWriteClient()
+    client.lock = vi.fn().mockRejectedValue(new Error("Locked by another user"))
+
+    await expect(
+      updateTextElementsWithTransport(
+        client,
+        "ZREPORT",
+        [{ id: "001", text: "Hello" }],
+        "PROGRAM",
+        "symbols"
+      )
+    ).rejects.toThrow("Failed to lock text elements")
+
+    expect(client.unLock).not.toHaveBeenCalled()
+  })
+
+  it("rejects an empty object name before locking", async () => {
+    const client = makeWriteClient()
+    await expect(
+      updateTextElementsWithTransport(client, "  ", [{ id: "001", text: "x" }], "PROGRAM")
+    ).rejects.toThrow("Object name is required")
+
+    expect(client.lock).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    [
+      "a 4-character symbol key",
+      "symbols",
+      [{ id: "ABCD", text: "x" }],
+      "must be exactly 3 characters"
+    ],
+    ["a symbol key with a blank", "symbols", [{ id: "A B", text: "x" }], "without blanks"],
+    ["an unknown heading key", "headings", [{ id: "FOO", text: "x" }], "Invalid heading key"],
+    [
+      "an over-long LISTHEADER",
+      "headings",
+      [{ id: "LISTHEADER", text: "x".repeat(72) }],
+      "maximum length of 71"
+    ],
+    [
+      "an over-long selection text",
+      "selections",
+      [{ id: "P_NAME", text: "x".repeat(31) }],
+      "maximum length of 30"
+    ]
+  ])("rejects %s before locking", async (_label, category, elements, message) => {
+    const client = makeWriteClient()
+    await expect(
+      updateTextElementsWithTransport(
+        client,
+        "ZREPORT",
+        elements as any,
+        "PROGRAM",
+        category as any
+      )
+    ).rejects.toThrow(message)
+
+    expect(client.lock).not.toHaveBeenCalled()
+  })
+
+  it("accepts valid heading keys and selection text at the limit", async () => {
+    const client = makeWriteClient()
+    await updateTextElementsWithTransport(
+      client,
+      "ZREPORT",
+      [
+        { id: "LISTHEADER", text: "x".repeat(71) },
+        { id: "COLUMNHEADER_1", text: "Col" }
+      ],
+      "PROGRAM",
+      "headings"
+    )
+    await updateTextElementsWithTransport(
+      client,
+      "ZREPORT",
+      [{ id: "P_NAME", text: "x".repeat(30) }],
+      "PROGRAM",
+      "selections"
+    )
+
+    expect(client.setTextElements).toHaveBeenCalledTimes(2)
   })
 })

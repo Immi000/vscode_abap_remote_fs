@@ -1,50 +1,67 @@
-jest.mock(
-  "vscode",
-  () => ({
-    LanguageModelToolResult: jest.fn().mockImplementation((parts: any[]) => ({ parts })),
-    LanguageModelTextPart: jest.fn().mockImplementation((text: string) => ({ text })),
-    MarkdownString: jest.fn().mockImplementation((text: string) => ({ text })),
-    lm: { registerTool: jest.fn(() => ({ dispose: jest.fn() })) },
-    Uri: { file: jest.fn((p: string) => ({ fsPath: p })) }
+vi.mock("vscode", () => ({
+  LanguageModelToolResult: vi.fn().mockImplementation(function (parts: any[]) {
+    return { parts }
   }),
-  { virtual: true }
-)
+  LanguageModelTextPart: vi.fn().mockImplementation(function (text: string) {
+    return { text }
+  }),
+  MarkdownString: vi.fn().mockImplementation(function (text: string) {
+    return { text }
+  }),
+  lm: {
+    registerTool: vi.fn(function () {
+      return { dispose: vi.fn() }
+    })
+  },
+  Uri: {
+    file: vi.fn(function (p: string) {
+      return { fsPath: p }
+    })
+  }
+}))
 
-jest.mock("../../adt/conections", () => ({
-  getClient: jest.fn(),
-  getOrCreateRoot: jest.fn()
+vi.mock("../../adt/conections", () => ({
+  getOrCreateClient: vi.fn(),
+  getOrCreateRoot: vi.fn()
 }))
-jest.mock("../telemetry", () => ({ logTelemetry: jest.fn() }))
-jest.mock("./toolRegistry", () => ({
-  registerToolWithRegistry: jest.fn(() => ({ dispose: jest.fn() }))
+vi.mock("../telemetry", () => ({ logTelemetry: vi.fn() }))
+vi.mock("./toolRegistry", () => ({
+  registerToolWithRegistry: vi.fn(function () {
+    return { dispose: vi.fn() }
+  })
 }))
-jest.mock("../../views/sapgui/SapGuiPanel", () => ({
+vi.mock("../../views/sapgui/SapGuiPanel", () => ({
   SapGuiPanel: {
-    createOrShow: jest.fn(),
-    getTransactionInfo: jest.fn()
+    createOrShow: vi.fn(),
+    webGuiUrl: vi.fn(),
+    getTransactionInfo: vi.fn()
   }
 }))
-jest.mock("../../config", () => ({
+vi.mock("../../config", () => ({
+  formatKey: (id: string) => id.toLowerCase(),
   RemoteManager: {
-    get: jest.fn(() => ({
-      byId: jest.fn()
-    }))
+    get: vi.fn(function () {
+      return {
+        byIdAsync: vi.fn()
+      }
+    })
   }
 }))
-jest.mock("./toolGuard", () => ({
-  assertToolInvocationAuthorized: jest.fn(),
-  isToolInvocationAuthorized: jest.fn(() => true)
+vi.mock("./toolGuard", () => ({
+  assertToolInvocationAuthorized: vi.fn(),
+  isToolInvocationAuthorized: vi.fn(function () {
+    return true
+  })
 }))
-jest.mock("../funMessenger", () => ({ funWindow: { activeTextEditor: undefined } }))
-jest.mock("abap-adt-api", () => ({
-  ADTClient: jest.fn()
-}))
+vi.mock("../funMessenger", () => ({ funWindow: { activeTextEditor: undefined } }))
 
 import { GetAbapObjectUrlTool } from "./getObjectUrlTool"
 import { RemoteManager } from "../../config"
 import { SapGuiPanel } from "../../views/sapgui/SapGuiPanel"
 import { logTelemetry } from "../telemetry"
+import { getOrCreateClient, getOrCreateRoot } from "../../adt/conections"
 import { funWindow as window } from "../funMessenger"
+import type { Mock } from "vitest"
 
 const mockToken = {} as any
 
@@ -52,30 +69,24 @@ function makeOptions(input: any = {}) {
   return { input } as any
 }
 
-const mockPanel = {
-  buildWebGuiUrl: jest.fn(),
-  dispose: jest.fn()
-}
-
 describe("GetAbapObjectUrlTool", () => {
   let tool: GetAbapObjectUrlTool
+  let byIdAsync: Mock
   const mockConfig = {
     url: "https://sap.example.com",
     username: "user",
-    password: "pass",
     client: "100",
-    language: "EN"
+    language: "EN",
+    authMethod: "browser_sso"
   }
 
   beforeEach(() => {
     tool = new GetAbapObjectUrlTool()
-    jest.clearAllMocks()
-    ;(RemoteManager.get as jest.Mock).mockReturnValue({
-      byId: jest.fn().mockReturnValue(mockConfig)
-    })
-    ;(SapGuiPanel.createOrShow as jest.Mock).mockReturnValue(mockPanel)
-    ;(SapGuiPanel.getTransactionInfo as jest.Mock).mockReturnValue({ transaction: "SE38" })
-    mockPanel.buildWebGuiUrl.mockResolvedValue(
+    vi.clearAllMocks()
+    byIdAsync = vi.fn().mockResolvedValue(mockConfig)
+    ;(RemoteManager.get as Mock).mockReturnValue({ byIdAsync })
+    ;(SapGuiPanel.getTransactionInfo as Mock).mockReturnValue({ transaction: "SE38" })
+    ;(SapGuiPanel.webGuiUrl as Mock).mockReturnValue(
       "https://sap.example.com/sap/bc/gui/sap/its/webgui?~transaction=SE38"
     )
     ;(window as any).activeTextEditor = undefined
@@ -117,7 +128,7 @@ describe("GetAbapObjectUrlTool", () => {
 
     it("normalizes connectionId to lowercase", async () => {
       await tool.invoke(makeOptions({ objectName: "ZPROG", connectionId: "DEV100" }), mockToken)
-      expect(RemoteManager.get().byId).toHaveBeenCalledWith("dev100")
+      expect(byIdAsync).toHaveBeenCalledWith("dev100")
     })
 
     it("returns URL in result text", async () => {
@@ -138,15 +149,17 @@ describe("GetAbapObjectUrlTool", () => {
       expect(result.parts[0].text).toContain("PROG/P")
     })
 
-    it("disposes panel after URL is built", async () => {
-      await tool.invoke(makeOptions({ objectName: "ZPROG", connectionId: "dev100" }), mockToken)
-      expect(mockPanel.dispose).toHaveBeenCalled()
+    it("builds the URL from the connection settings without opening a panel", async () => {
+      await tool.invoke(
+        makeOptions({ objectName: "ZCLASS", objectType: "CLAS/OC", connectionId: "dev100" }),
+        mockToken
+      )
+      expect(SapGuiPanel.webGuiUrl).toHaveBeenCalledWith(mockConfig, "ZCLASS", "CLAS/OC")
+      expect(SapGuiPanel.createOrShow).not.toHaveBeenCalled()
     })
 
     it("throws when connection config not found", async () => {
-      ;(RemoteManager.get as jest.Mock).mockReturnValue({
-        byId: jest.fn().mockReturnValue(undefined)
-      })
+      byIdAsync.mockResolvedValue(undefined)
       await expect(
         tool.invoke(makeOptions({ objectName: "ZPROG", connectionId: "dev100" }), mockToken)
       ).rejects.toThrow("Connection configuration not found")
@@ -164,7 +177,21 @@ describe("GetAbapObjectUrlTool", () => {
         document: { uri: { scheme: "adt", authority: "dev100" } }
       }
       await tool.invoke(makeOptions({ objectName: "ZPROG" }), mockToken)
-      expect(RemoteManager.get().byId).toHaveBeenCalledWith("dev100")
+      expect(byIdAsync).toHaveBeenCalledWith("dev100")
+    })
+
+    it("returns the plain WebGUI URL without logging in to SAP", async () => {
+      const result: any = await tool.invoke(
+        makeOptions({ objectName: "ZPROG", connectionId: "dev100" }),
+        mockToken
+      )
+
+      expect(result.parts[0].text).toContain(
+        "URL: https://sap.example.com/sap/bc/gui/sap/its/webgui?~transaction=SE38"
+      )
+      expect(result.parts[0].text).toContain("Ask user to login")
+      expect(getOrCreateClient).not.toHaveBeenCalled()
+      expect(getOrCreateRoot).not.toHaveBeenCalled()
     })
   })
 })

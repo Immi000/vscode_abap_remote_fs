@@ -1,14 +1,17 @@
-jest.mock(
-  "vscode",
-  () => ({
-    LanguageModelTextPart: jest.fn().mockImplementation((text: string) => ({ text })),
-    LanguageModelToolResult: jest.fn().mockImplementation((parts: any[]) => ({ parts }))
+vi.mock("vscode", () => ({
+  MarkdownString: class {
+    constructor(public value: string) {}
+  },
+  LanguageModelTextPart: vi.fn().mockImplementation(function (text: string) {
+    return { text }
   }),
-  { virtual: true }
-)
+  LanguageModelToolResult: vi.fn().mockImplementation(function (parts: any[]) {
+    return { parts }
+  })
+}))
 
-jest.mock("../telemetry", () => ({ logTelemetry: jest.fn() }))
-jest.mock("./toolGuard", () => ({ assertToolInvocationAuthorized: jest.fn() }))
+vi.mock("../telemetry", () => ({ logTelemetry: vi.fn() }))
+vi.mock("./toolGuard", () => ({ assertToolInvocationAuthorized: vi.fn() }))
 
 import { SapTestSetupTool } from "./sapTestSetupTool"
 import { logTelemetry } from "../telemetry"
@@ -21,6 +24,7 @@ describe("SapTestSetupTool", () => {
     expect(result.invocationMessage).toBe(
       "Discovering ABAP FS SAP Testing Factory and how to enable it"
     )
+    expect(result.confirmationMessages.title).toBe("SAP Testing Setup")
   })
 
   it("returns the testing overview and setup guidance", async () => {

@@ -1,8 +1,8 @@
-import { TextDocumentContentProvider, Uri, workspace } from "vscode"
-import { scmKey, scmData, ScmData } from "./scm"
+import { type TextDocumentContentProvider, Uri, workspace } from "vscode"
+import { scmKey, scmData, type ScmData } from "./scm"
 import { atob, btoa } from "../../lib"
-import { GitStagingFile } from "abap-adt-api"
-import { getClient } from "../../adt/conections"
+import { type GitStagingFile } from "abap-adt-api"
+import { getOrCreateClient } from "../../adt/conections"
 const GITSCHEME = "ABAPGIT"
 
 class GitDocProvider implements TextDocumentContentProvider {
@@ -15,7 +15,7 @@ class GitDocProvider implements TextDocumentContentProvider {
 
     const gitScm = scmData(scmKey(uri.authority, key))
     if (!key || !path || !gitScm) throw new Error(`Invalid URL`)
-    const client = getClient(uri.authority)
+    const client = await getOrCreateClient(uri.authority)
     const { user, password } = gitScm.credentials || {}
     return client.getObjectSource(path.replace(/#/g, "%23"), {
       gitUser: user,
@@ -24,7 +24,8 @@ class GitDocProvider implements TextDocumentContentProvider {
   }
 }
 
-workspace.registerTextDocumentContentProvider(GITSCHEME, new GitDocProvider())
+export const registerGitDocProvider = () =>
+  workspace.registerTextDocumentContentProvider(GITSCHEME, new GitDocProvider())
 
 export const gitUrl = (data: ScmData, path: string, file: GitStagingFile) => {
   const query = btoa(JSON.stringify({ key: data.repo.key, path }))

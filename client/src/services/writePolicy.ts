@@ -5,24 +5,26 @@
  * text elements changed, by connection, package, object name and object type.
  *
  * The policy is enforced at the actual SAP write paths (FsProvider, object creation,
- * activation, text elements, ...), so it applies equally to GitHub Copilot, the MCP server
- * and manual actions.
+ * activation, text elements, ...), so it applies equally to GitHub Copilot, the MCP server,
+ * Agent Chat, the heartbeat and manual actions.
  *
  * Security notes:
  * - Configuration is read ONLY from user/global settings. Workspace settings are ignored so
  *   an AI agent editing .vscode/settings.json cannot weaken the policy.
- * - Calls originating from the MCP server never get the "confirm" override: MCP invocations
- *   are marked with AsyncLocalStorage (see runAsMcp) and always block.
+ * - Calls from MCP clients, Agent Chat agents and the heartbeat never get the "confirm" override:
+ *   they are marked with runAsAgent (see agentContext) and always block. The mark might not reach
+ *   FsProvider through workspace.fs or an editor save, so whoever saves for an agent must call
+ *   assertSaveNotBlocked first.
  * - SAP authorizations (S_DEVELOP) remain the authoritative control.
  */
 
-import { AsyncLocalStorage } from "async_hooks"
-import { workspace } from "vscode"
-import { AbapObject } from "abapobject"
-import { CreatableTypeIds, PathStep, isGroupType, objectPath } from "abap-adt-api"
-import { isAbapStat } from "abapfs"
+import { type Uri, workspace } from "vscode"
+import { type AbapObject } from "abapobject"
+import { type CreatableTypeIds, type PathStep, isGroupType, objectPath } from "abap-adt-api"
+import { isAbapFile, isAbapStat } from "abapfs"
 import { funWindow as window } from "./funMessenger"
-import { getRoot } from "../adt/conections"
+import { agentSource } from "./agentContext"
+import { getOrCreateRoot } from "../adt/conections"
 import { ObjectType, parseObjectName } from "../adt/textElements"
 import { log } from "../lib"
 
@@ -69,8 +71,8 @@ export interface WritePolicyConfig {
 }
 
 export interface WriteCheckOptions {
-  /** force MCP semantics (never confirm) even without an MCP async context */
-  fromMcp?: boolean
+  /** block without asking, also for Copilot and manual actions */
+  neverConfirm?: boolean
 }
 
 export class WritePolicyError extends Error {
@@ -82,21 +84,6 @@ export class WritePolicyError extends Error {
     super(message)
     this.name = "WritePolicyError"
   }
-}
-
-// ============================================================================
-// MCP CONTEXT
-// ============================================================================
-
-const mcpContext = new AsyncLocalStorage<{ source: "mcp" }>()
-
-/** Runs fn marked as an MCP invocation. Write policy violations inside always block. */
-export function runAsMcp<T>(fn: () => T): T {
-  return mcpContext.run({ source: "mcp" }, fn)
-}
-
-export function isMcpInvocation(): boolean {
-  return mcpContext.getStore()?.source === "mcp"
 }
 
 // ============================================================================
@@ -235,11 +222,11 @@ function violationMessage(config: WritePolicyConfig, targets: WriteTarget[], ops
   )
 }
 
-function logDecision(kind: string, targets: WriteTarget[], ops: WriteOp[], fromMcp: boolean) {
+function logDecision(kind: string, targets: WriteTarget[], ops: WriteOp[]) {
   for (const t of targets)
     log.warn(
       `[WritePolicy] ${kind}: connection=${t.connectionId} op=${ops.join(",")} type=${t.type} ` +
-        `name=${t.name} package=${t.packageName ?? "<unknown>"} source=${fromMcp ? "mcp" : "other"}`
+        `name=${t.name} package=${t.packageName ?? "<unknown>"} source=${agentSource() ?? "other"}`
     )
 }
 
@@ -264,7 +251,7 @@ const uniqueTargets = (targets: WriteTarget[]) => {
 
 /**
  * Throws a WritePolicyError when any target is not allowed for any of the operations.
- * With onViolation "confirm" (never for MCP calls) the user may allow the operations once.
+ * With onViolation "confirm" (never for agent calls) the user may allow the operations once.
  */
 async function enforce(targets: WriteTarget[], ops: WriteOp[], options: WriteCheckOptions) {
   const config = readWritePolicyConfig()
@@ -273,13 +260,13 @@ async function enforce(targets: WriteTarget[], ops: WriteOp[], options: WriteChe
   const deniedOps = ops.filter(op => targets.some(t => isDenied(t, op)))
   if (deniedOps.length === 0) return
   const denied = uniqueTargets(targets.filter(t => deniedOps.some(op => isDenied(t, op))))
-  const fromMcp = options.fromMcp === true || isMcpInvocation()
   const message = violationMessage(config, denied, deniedOps)
-  if (config.onViolation === "confirm" && !fromMcp && (await confirmOverride(message))) {
-    logDecision("allowed once by user", denied, deniedOps, fromMcp)
+  const canConfirm = config.onViolation === "confirm" && !options.neverConfirm && !agentSource()
+  if (canConfirm && (await confirmOverride(message))) {
+    logDecision("allowed once by user", denied, deniedOps)
     return
   }
-  logDecision("denied", denied, deniedOps, fromMcp)
+  logDecision("denied", denied, deniedOps)
   throw new WritePolicyError(message, denied, deniedOps)
 }
 
@@ -302,14 +289,24 @@ export function assertTextElementsAllowed(target: WriteTarget) {
 
 /**
  * Non-interactive early check (tool invoke/prepareInvocation): throws only when the
- * violation would block anyway, i.e. for MCP calls or onViolation "block".
+ * violation would block anyway, i.e. for agent calls or onViolation "block".
  * In "confirm" mode the actual write path asks the user.
  */
 export async function assertWriteNotBlocked(target: WriteTarget, op: WriteOp) {
   const config = readWritePolicyConfig()
   if (!config.enabled || isWriteAllowed(config, target, op)) return
-  if (config.onViolation === "confirm" && !isMcpInvocation()) return
+  if (config.onViolation === "confirm" && !agentSource()) return
   return assertWriteAllowed(target, op)
+}
+
+/** Early check for code that saves an ABAP source through workspace.fs or an editor */
+export async function assertSaveNotBlocked(uri: Uri) {
+  if (!policyEnabled()) return
+  const root = await getOrCreateRoot(uri.authority)
+  const node = await root.getNodeAsync(uri.path)
+  // anything else is rejected by the filesystem provider itself
+  if (!isAbapFile(node)) return
+  return assertWriteNotBlocked(await targetFromObject(uri.authority, node.object), "write")
 }
 
 // ============================================================================
@@ -336,7 +333,10 @@ export function packageFromPath(steps: PathStep[], name: string): string | undef
   return parents.filter(isPackageStep).pop()?.["adtcore:name"]
 }
 
-/** Resolves the package of an object by its ADT URI. Cached per connection+type+name. */
+/**
+ * Resolves the package of an object by its ADT URI. Cached per connection+type+name.
+ * Opens the connection if needed: with an unknown package, denylist rules would not block.
+ */
 export async function resolvePackage(
   connectionId: string,
   type: string,
@@ -348,7 +348,8 @@ export async function resolvePackage(
   const cached = packageCache.get(key)
   if (cached && cached.expires > Date.now()) return cached.packageName
   try {
-    const steps = await getRoot(connectionId).service.objectPath(adtUri)
+    const root = await getOrCreateRoot(connectionId)
+    const steps = await root.service.objectPath(adtUri)
     const packageName = packageFromPath(steps, name)
     if (packageName) packageCache.set(key, { packageName, expires: Date.now() + PACKAGE_TTL_MS })
     return packageName
@@ -391,7 +392,8 @@ export async function targetFromAdtObject(
 ): Promise<WriteTarget> {
   if (!policyEnabled()) return { connectionId, type, name }
   try {
-    const found = await getRoot(connectionId).findByAdtUri(adtUri)
+    const root = await getOrCreateRoot(connectionId)
+    const found = await root.findByAdtUri(adtUri)
     if (isAbapStat(found?.file)) return targetFromObject(connectionId, found.file.object)
   } catch (e) {
     log.debug(`[WritePolicy] could not resolve ${adtUri}: ${e}`)

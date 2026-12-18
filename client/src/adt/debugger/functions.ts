@@ -1,47 +1,22 @@
-import { ADTClient, ClientOptions, createSSLConfig } from "abap-adt-api"
-import { ClientConfiguration } from "vscode-abap-remote-fs-sharedapi"
+import { ADTClient, session_types, type ClientOptions, createSSLConfig } from "abap-adt-api"
+import { type ClientConfiguration } from "vscode-abap-remote-fs-sharedapi"
 import * as https from "https"
 import { readFileSync, existsSync } from "fs"
 import { formatKey } from "../../config"
 import { configFromKey } from "../../langClient"
 import { futureToken } from "../../oauth"
 import { createHash } from "crypto"
-import { getKerberosCookies } from "../../auth/kerberos"
-import { getSsoCookies } from "../../auth/browserSso"
+import { createKerberosClientOptions } from "../../auth/kerberos"
+import { createBrowserSsoClientOptions } from "../../auth/browserSso"
+import { announceBrowserSsoLogin, refreshBrowserSsoCookies } from "../conections"
 import { getCertPassphrase } from "../../auth/certificate"
+import { buildOAuthOnPremAuth } from "../../auth/oauthOnPrem"
 import { log } from "../../lib"
 
 export const md5 = (s: string) => createHash("md5").update(s).digest("hex")
 
 function createFetchToken(conf: ClientConfiguration) {
   if (conf.oauth) return () => futureToken(formatKey(conf.name)) as Promise<string>
-}
-
-/** Get auth headers for non-basic auth methods (for debugger client). */
-async function getDebuggerAuthHeaders(
-  conf: ClientConfiguration
-): Promise<Record<string, string> | undefined> {
-  const authMethod = (conf as any).authMethod || "basic"
-  const connId = formatKey(conf.name)
-  log.debug(`[debugger] getDebuggerAuthHeaders: ${authMethod} for ${connId}`)
-  switch (authMethod) {
-    case "kerberos": {
-      const cookies = await getKerberosCookies(connId)
-      log.debug(`[debugger] kerberos: ${cookies.length} cached cookies for ${connId}`)
-      if (cookies.length > 0)
-        return { Cookie: cookies.map(c => c.replace(/[\r\n\x00-\x1f]/g, "")).join("; ") }
-      return undefined
-    }
-    case "browser_sso": {
-      const cookies = await getSsoCookies(connId)
-      log.debug(`[debugger] browser_sso: ${cookies.length} cached cookies for ${connId}`)
-      if (cookies.length > 0)
-        return { Cookie: cookies.map(c => c.replace(/[\r\n\x00-\x1f]/g, "")).join("; ") }
-      return undefined
-    }
-    default:
-      return undefined
-  }
 }
 
 export async function newClientFromKey(key: string, options: Partial<ClientOptions> = {}) {
@@ -109,7 +84,6 @@ export async function newClientFromKey(key: string, options: Partial<ClientOptio
       const oauthConf = (conf as any).oauthOnPrem
       if (oauthConf) {
         try {
-          const { buildOAuthOnPremAuth } = await import("../../auth/oauthOnPrem")
           const result = await buildOAuthOnPremAuth(
             formatKey(conf.name),
             conf.url,
@@ -126,12 +100,47 @@ export async function newClientFromKey(key: string, options: Partial<ClientOptio
       } else {
         pwdOrFetch = "oauth-onprem-auth"
       }
+    } else if (authMethod === "browser_sso" && !conf.oauth) {
+      // Authentication is supplied by the rotating cookie session below. The placeholder only
+      // satisfies ADTClient's constructor and is never sent as Basic authentication.
+      pwdOrFetch = "browser-sso-auth"
     } else if (authMethod !== "basic" && !conf.oauth) {
-      const headers = await getDebuggerAuthHeaders(conf)
-      if (headers) sslconf.headers = { ...sslconf.headers, ...headers }
+      // kerberos: authentication is supplied by the cookie session below, the placeholder
+      // only satisfies ADTClient's constructor and is never sent as Basic authentication.
       pwdOrFetch = `${authMethod}-auth`
     } else {
       pwdOrFetch = createFetchToken(conf) || conf.password
+    }
+
+    if (authMethod === "browser_sso" && !conf.oauth) {
+      Object.assign(
+        sslconf,
+        createBrowserSsoClientOptions(conf.name, conf.url, conf.client, {
+          acquireCookies: async () => refreshBrowserSsoCookies(conf.name),
+          onCookiesChanged: () => announceBrowserSsoLogin(conf.name),
+          onStatefulFailure: client => {
+            client.stateful = session_types.stateless
+          }
+        })
+      )
+    }
+
+    if (authMethod === "kerberos" && !conf.oauth) {
+      Object.assign(
+        sslconf,
+        createKerberosClientOptions(
+          conf.name,
+          conf.kerberosAuth,
+          conf.url,
+          conf.client,
+          !!conf.allowSelfSigned,
+          {
+            onStatefulFailure: client => {
+              client.stateful = session_types.stateless
+            }
+          }
+        )
+      )
     }
 
     const client = new ADTClient(

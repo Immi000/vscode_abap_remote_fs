@@ -1,50 +1,727 @@
-jest.mock(
-  "vscode",
-  () => ({
-    FileSystemError: {
-      FileNotFound: (msg: string) => new Error(`FileNotFound: ${msg}`)
-    },
-    workspace: {
-      workspaceFolders: undefined
-    },
-    Uri: {
-      parse: jest.fn((s: string) => ({
+vi.mock("vscode", () => ({
+  CancellationError: class CancellationError extends Error {},
+  FileSystemError: {
+    FileNotFound: (msg: string) => new Error(`FileNotFound: ${msg}`)
+  },
+  workspace: {
+    workspaceFolders: undefined
+  },
+  Uri: {
+    parse: vi.fn(function (s: string) {
+      return {
         scheme: s.split("://")[0],
         authority: s.split("://")[1]?.split("/")[0],
         toString: () => s
-      }))
-    }
-  }),
-  { virtual: true }
-)
-
-jest.mock("../config", () => ({
-  RemoteManager: { get: jest.fn() },
-  createClient: jest.fn()
-}))
-
-jest.mock("./debugger", () => ({ LogOutPendingDebuggers: jest.fn().mockResolvedValue([]) }))
-jest.mock("../services/sapSystemValidator", () => ({
-  SapSystemValidator: {
-    getInstance: jest
-      .fn()
-      .mockReturnValue({ validateSystemAccess: jest.fn().mockResolvedValue(undefined) })
+      }
+    })
   }
 }))
-jest.mock("../fs/LocalFsProvider", () => ({
-  LocalFsProvider: { useLocalStorage: jest.fn().mockReturnValue(false) }
+
+vi.mock("../config", () => ({
+  RemoteManager: { get: vi.fn() },
+  createClient: vi.fn(),
+  createAuthenticatedClient: vi.fn(),
+  formatKey: (id: string) => id.toLowerCase()
 }))
-jest.mock("../lib", () => ({ log: jest.fn() }))
-jest.mock("abapfs", () => ({}))
+
+vi.mock("./debugger", () => ({ LogOutPendingDebuggers: vi.fn().mockReturnValue([]) }))
+vi.mock("../services/sapSystemValidator", () => ({
+  SapSystemValidator: {
+    getInstance: vi
+      .fn()
+      .mockReturnValue({ validateSystemAccess: vi.fn().mockResolvedValue(undefined) })
+  }
+}))
+vi.mock("../fs/LocalFsProvider", () => ({
+  LocalFsProvider: { useLocalStorage: vi.fn().mockReturnValue(false) }
+}))
+vi.mock("../auth/browserSso", () => ({
+  clearSsoCookies: vi.fn().mockResolvedValue(undefined),
+  captureBrowserSsoCookies: vi
+    .fn()
+    .mockResolvedValue(["MYSAPSSO2=fresh", "SAP_SESSIONID_DEV_100=new"]),
+  cancelBrowserSsoCapture: vi.fn().mockResolvedValue(undefined),
+  cancelAllBrowserSsoCaptures: vi.fn().mockResolvedValue(undefined)
+}))
+vi.mock("../lib", () => ({ log: Object.assign(vi.fn(), { debug: vi.fn() }) }))
+vi.mock("abapfs", () => ({
+  AFsService: class {},
+  Root: class {
+    constructor(readonly connId: string) {}
+
+    lockManager = {
+      lockedPaths: vi.fn().mockReturnValue(["/locked/source"]),
+      requestUnlock: vi.fn().mockResolvedValue(undefined),
+      dropall: vi.fn()
+    }
+  }
+}))
 
 import {
   ADTSCHEME,
   ADTURIPATTERN,
   abapUri,
   getClient,
+  getOrCreateClient,
+  getOrCreateRoot,
   getRoot,
-  rootIsConnected
+  refreshBrowserSsoCookies,
+  announceBrowserSsoLogin,
+  rootIsConnected,
+  disconnect,
+  disconnectConnection,
+  clearConnectionFailure,
+  onBrowserSsoLogin
 } from "./conections"
+import * as __$mock_vscode from "vscode"
+import { RemoteManager, createAuthenticatedClient } from "../config"
+import { LogOutPendingDebuggers } from "./debugger"
+import { captureBrowserSsoCookies, clearSsoCookies } from "../auth/browserSso"
+
+const ssoConnection = (name: string) =>
+  vi.mocked(RemoteManager.get).mockReturnValue({
+    byIdAsync: vi.fn().mockResolvedValue({
+      name,
+      url: "https://example.com",
+      username: "developer",
+      authMethod: "browser_sso"
+    })
+  } as any)
+
+const ssoClient = () => ({
+  login: vi.fn(),
+  logout: vi.fn(),
+  stateful: "stateful",
+  statelessClone: { login: vi.fn(), logout: vi.fn(), loggedin: true }
+})
+
+describe("Browser SSO cookie refresh", () => {
+  it("coalesces capture requests and returns the captured cookie header", async () => {
+    const client = ssoClient()
+    ssoConnection("provider-refresh-sso")
+    vi.mocked(createAuthenticatedClient).mockResolvedValueOnce(client as any)
+    await getOrCreateRoot("provider-refresh-sso")
+    const listener = vi.fn()
+    onBrowserSsoLogin(listener)
+
+    await expect(
+      Promise.all([
+        refreshBrowserSsoCookies("PROVIDER-REFRESH-SSO"),
+        refreshBrowserSsoCookies("provider-refresh-sso")
+      ])
+    ).resolves.toEqual([
+      "MYSAPSSO2=fresh; SAP_SESSIONID_DEV_100=new",
+      "MYSAPSSO2=fresh; SAP_SESSIONID_DEV_100=new"
+    ])
+
+    expect(captureBrowserSsoCookies).toHaveBeenCalledOnce()
+    expect(listener).not.toHaveBeenCalled()
+    expect(client.login).toHaveBeenCalledOnce()
+  })
+
+  it("ignores a cookie capture whose connection lookup finishes after disconnect", async () => {
+    let finishLookup!: (connection: unknown) => void
+    vi.mocked(RemoteManager.get).mockReturnValue({
+      byIdAsync: vi
+        .fn()
+        .mockImplementationOnce(() => new Promise(resolve => (finishLookup = resolve)))
+        .mockResolvedValue({
+          name: "disconnect-during-provider-lookup",
+          url: "https://example.com",
+          username: "developer",
+          authMethod: "browser_sso"
+        })
+    } as any)
+
+    const refresh = refreshBrowserSsoCookies("disconnect-during-provider-lookup")
+    await vi.waitFor(() => expect(finishLookup).toBeDefined())
+    await disconnectConnection("disconnect-during-provider-lookup")
+    finishLookup({
+      name: "disconnect-during-provider-lookup",
+      url: "https://example.com",
+      username: "developer",
+      authMethod: "browser_sso"
+    })
+
+    await expect(refresh).resolves.toBeUndefined()
+    expect(captureBrowserSsoCookies).not.toHaveBeenCalled()
+  })
+
+  it("propagates capture cancellation to the requesting ADT client", async () => {
+    ssoConnection("cancelled-capture")
+    vi.mocked(captureBrowserSsoCookies).mockRejectedValueOnce(
+      new (__$mock_vscode as any).CancellationError()
+    )
+
+    await expect(refreshBrowserSsoCookies("cancelled-capture")).rejects.toBeInstanceOf(
+      (__$mock_vscode as any).CancellationError
+    )
+  })
+})
+
+describe("disconnect", () => {
+  it("keeps browser SSO cookies but ends its SAP sessions on ordinary deactivation", async () => {
+    const ssoClient = {
+      login: vi.fn(),
+      logout: vi.fn(),
+      statelessClone: { login: vi.fn(), logout: vi.fn(), loggedin: true }
+    }
+    const basicClient = {
+      login: vi.fn(),
+      logout: vi.fn().mockResolvedValue(undefined),
+      statelessClone: { login: vi.fn(), logout: vi.fn(), loggedin: true }
+    }
+    vi.mocked(RemoteManager.get).mockReturnValue({
+      byIdAsync: vi.fn().mockImplementation(async id => ({
+        name: id,
+        url: "https://example.com",
+        username: "developer",
+        authMethod: id === "reload-sso" ? "browser_sso" : "cert"
+      }))
+    } as any)
+    vi.mocked(createAuthenticatedClient)
+      .mockResolvedValueOnce(ssoClient as any)
+      .mockResolvedValueOnce(basicClient as any)
+    vi.mocked(clearSsoCookies).mockClear()
+    const root = await getOrCreateRoot("reload-sso")
+    await getOrCreateRoot("reload-cert")
+
+    await disconnect([], true)
+
+    expect(root.lockManager.requestUnlock).toHaveBeenCalledWith("/locked/source", true)
+    expect(ssoClient.logout).toHaveBeenCalledOnce()
+    expect(ssoClient.statelessClone.logout).toHaveBeenCalledOnce()
+    expect(clearSsoCookies).not.toHaveBeenCalledWith("reload-sso")
+    expect(basicClient.logout).toHaveBeenCalledOnce()
+  })
+
+  it("logs out only the removed folder and leaves other clients usable", async () => {
+    const removed = {
+      login: vi.fn(),
+      logout: vi.fn().mockResolvedValue(undefined),
+      statelessClone: {
+        login: vi.fn(),
+        logout: vi.fn().mockResolvedValue(undefined),
+        loggedin: true
+      }
+    }
+    const remaining = {
+      login: vi.fn(),
+      logout: vi.fn(),
+      statelessClone: { login: vi.fn(), logout: vi.fn(), loggedin: true }
+    }
+    vi.mocked(RemoteManager.get).mockReturnValue({
+      byIdAsync: vi.fn().mockImplementation(async id => ({
+        name: id,
+        url: "https://example.com",
+        username: "developer",
+        authMethod: id === "removed-sso" ? "browser_sso" : "cert"
+      }))
+    } as any)
+    vi.mocked(createAuthenticatedClient)
+      .mockResolvedValueOnce(removed as any)
+      .mockResolvedValueOnce(remaining as any)
+    vi.mocked(clearSsoCookies).mockClear()
+    await getOrCreateRoot("removed-sso")
+    const remainingRoot = await getOrCreateRoot("remaining-cert")
+
+    await disconnectConnection("REMOVED-SSO")
+
+    expect(removed.logout).toHaveBeenCalledOnce()
+    expect(removed.statelessClone.logout).toHaveBeenCalledOnce()
+    expect(clearSsoCookies).toHaveBeenCalledWith("removed-sso")
+    expect(remaining.logout).not.toHaveBeenCalled()
+    expect(getRoot("remaining-cert")).toBe(remainingRoot)
+    expect(getClient("remaining-cert", false)).toBe(remaining)
+    expect(() => getRoot("removed-sso")).toThrow()
+  })
+
+  it("logs out and forgets a non-SSO client on folder removal", async () => {
+    const client = {
+      login: vi.fn(),
+      logout: vi.fn().mockResolvedValue(undefined),
+      statelessClone: { login: vi.fn(), logout: vi.fn(), loggedin: true }
+    }
+    vi.mocked(RemoteManager.get).mockReturnValue({
+      byIdAsync: vi.fn().mockResolvedValue({
+        name: "isolated-basic-remove",
+        url: "https://example.com",
+        username: "developer",
+        password: "password",
+        authMethod: "basic"
+      })
+    } as any)
+    const { createClient } = await import("../config")
+    vi.mocked(createClient).mockReturnValueOnce(client as any)
+    vi.mocked(clearSsoCookies).mockClear()
+    await getOrCreateRoot("isolated-basic-remove")
+
+    await disconnectConnection("isolated-basic-remove")
+
+    expect(client.logout).toHaveBeenCalledOnce()
+    expect(() => getRoot("isolated-basic-remove")).toThrow()
+    expect(() => getClient("isolated-basic-remove")).toThrow(__$mock_vscode.CancellationError)
+    await expect(getOrCreateRoot("isolated-basic-remove")).rejects.toBeInstanceOf(
+      __$mock_vscode.CancellationError
+    )
+    expect(clearSsoCookies).not.toHaveBeenCalled()
+  })
+
+  it("does not reconnect a removed Browser SSO folder until Connect is requested", async () => {
+    const client = {
+      login: vi.fn(),
+      logout: vi.fn().mockResolvedValue(undefined),
+      statelessClone: { login: vi.fn(), logout: vi.fn(), loggedin: true }
+    }
+    vi.mocked(RemoteManager.get).mockReturnValue({
+      byIdAsync: vi.fn().mockResolvedValue({
+        name: "removed-sso-blocked",
+        url: "https://example.com",
+        username: "developer",
+        authMethod: "browser_sso"
+      })
+    } as any)
+    vi.mocked(createAuthenticatedClient).mockClear()
+
+    await disconnectConnection("removed-sso-blocked")
+    await expect(getOrCreateRoot("removed-sso-blocked")).rejects.toBeInstanceOf(
+      __$mock_vscode.CancellationError
+    )
+    expect(createAuthenticatedClient).not.toHaveBeenCalled()
+
+    await clearConnectionFailure("removed-sso-blocked")
+    vi.mocked(createAuthenticatedClient).mockResolvedValueOnce(client as any)
+    await getOrCreateRoot("removed-sso-blocked")
+    expect(createAuthenticatedClient).toHaveBeenCalledOnce()
+  })
+
+  it("quietly cancels a login in flight when its folder is removed", async () => {
+    vi.mocked(RemoteManager.get).mockReturnValue({
+      byIdAsync: vi.fn().mockResolvedValue({
+        name: "pending-sso-removal",
+        url: "https://example.com",
+        username: "developer",
+        authMethod: "browser_sso"
+      })
+    } as any)
+    let finishAuth!: (client: any) => void
+    vi.mocked(createAuthenticatedClient).mockImplementationOnce(
+      () => new Promise(resolve => (finishAuth = resolve))
+    )
+    const pending = getOrCreateRoot("pending-sso-removal")
+    await vi.waitFor(() => expect(createAuthenticatedClient).toHaveBeenCalled())
+    await disconnectConnection("pending-sso-removal")
+    const client = {
+      login: vi.fn(),
+      statelessClone: { login: vi.fn() }
+    }
+    finishAuth(client)
+
+    await expect(pending).rejects.toBeInstanceOf(__$mock_vscode.CancellationError)
+    expect(client.login).not.toHaveBeenCalled()
+    expect(() => getRoot("pending-sso-removal")).toThrow()
+  })
+
+  it("waits for bounded cleanup before reconnecting the same folder", async () => {
+    vi.useFakeTimers()
+    try {
+      const oldClient = {
+        login: vi.fn(),
+        logout: vi.fn(() => new Promise<void>(() => undefined)),
+        statelessClone: { login: vi.fn(), loggedin: false }
+      }
+      const newClient = {
+        login: vi.fn(),
+        logout: vi.fn(),
+        statelessClone: { login: vi.fn(), loggedin: false }
+      }
+      vi.mocked(RemoteManager.get).mockReturnValue({
+        byIdAsync: vi.fn().mockResolvedValue({
+          name: "quick-reconnect",
+          url: "https://example.com",
+          username: "developer",
+          authMethod: "cert"
+        })
+      } as any)
+      vi.mocked(createAuthenticatedClient)
+        .mockResolvedValueOnce(oldClient as any)
+        .mockResolvedValueOnce(newClient as any)
+      await getOrCreateRoot("quick-reconnect")
+
+      const cleanup = disconnectConnection("quick-reconnect")
+      const reconnect = clearConnectionFailure("quick-reconnect")
+      expect(() => getRoot("quick-reconnect")).toThrow()
+      await vi.advanceTimersByTimeAsync(4999)
+      expect(vi.mocked(createAuthenticatedClient)).toHaveBeenCalledOnce()
+      await vi.advanceTimersByTimeAsync(1)
+      await Promise.all([cleanup, reconnect])
+
+      await getOrCreateRoot("quick-reconnect")
+      expect(getClient("quick-reconnect", false)).toBe(newClient)
+      expect(vi.mocked(createAuthenticatedClient)).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("blocks reconnects while Disconnect logs out and keeps folderless systems reconnectable", async () => {
+    let finishLogout!: () => void
+    const mounted = {
+      login: vi.fn(),
+      logout: vi.fn(() => new Promise<void>(resolve => (finishLogout = resolve))),
+      statelessClone: { login: vi.fn(), logout: vi.fn(), loggedin: false }
+    }
+    const folderless = {
+      login: vi.fn(),
+      logout: vi.fn().mockResolvedValue(undefined),
+      statelessClone: { login: vi.fn(), logout: vi.fn(), loggedin: false }
+    }
+    vi.mocked(RemoteManager.get).mockReturnValue({
+      byIdAsync: vi.fn().mockImplementation(async id => ({
+        name: id,
+        url: "https://example.com",
+        username: "developer",
+        authMethod: "cert"
+      }))
+    } as any)
+    vi.mocked(createAuthenticatedClient)
+      .mockResolvedValueOnce(mounted as any)
+      .mockResolvedValueOnce(folderless as any)
+    await getOrCreateRoot("mounted-disconnect")
+    await getOrCreateRoot("folderless-disconnect")
+    vi.mocked(createAuthenticatedClient).mockClear()
+
+    const pending = disconnect(["MOUNTED-DISCONNECT"])
+    await vi.waitFor(() => expect(finishLogout).toBeDefined())
+    await expect(getOrCreateRoot("mounted-disconnect")).rejects.toBeInstanceOf(
+      __$mock_vscode.CancellationError
+    )
+    await expect(getOrCreateRoot("folderless-disconnect")).rejects.toBeInstanceOf(
+      __$mock_vscode.CancellationError
+    )
+    finishLogout()
+    await pending
+
+    expect(createAuthenticatedClient).not.toHaveBeenCalled()
+    await expect(getOrCreateRoot("mounted-disconnect")).rejects.toThrow(/Run Connect/)
+    vi.mocked(createAuthenticatedClient).mockResolvedValueOnce(folderless as any)
+    await getOrCreateRoot("folderless-disconnect")
+    expect(createAuthenticatedClient).toHaveBeenCalledOnce()
+  })
+
+  it("does not reuse an in-flight connection attempt after Disconnect All", async () => {
+    vi.mocked(RemoteManager.get).mockReturnValue({
+      byIdAsync: vi.fn().mockResolvedValue({
+        name: "pending-disconnect-all",
+        url: "https://example.com",
+        username: "developer",
+        authMethod: "cert"
+      })
+    } as any)
+    let finishOldAttempt!: (client: any) => void
+    vi.mocked(createAuthenticatedClient).mockImplementationOnce(
+      () => new Promise(resolve => (finishOldAttempt = resolve))
+    )
+    const oldAttempt = getOrCreateRoot("pending-disconnect-all")
+    await vi.waitFor(() => expect(finishOldAttempt).toBeDefined())
+
+    await disconnect(["pending-disconnect-all"])
+    await clearConnectionFailure("pending-disconnect-all")
+
+    const newClient = {
+      login: vi.fn(),
+      logout: vi.fn(),
+      statelessClone: { login: vi.fn(), logout: vi.fn(), loggedin: false }
+    }
+    vi.mocked(createAuthenticatedClient).mockResolvedValueOnce(newClient as any)
+    const newRoot = await getOrCreateRoot("pending-disconnect-all")
+
+    finishOldAttempt({
+      loggedin: false,
+      logout: vi.fn(),
+      statelessClone: { loggedin: false, logout: vi.fn() }
+    })
+    await expect(oldAttempt).rejects.toBeInstanceOf(__$mock_vscode.CancellationError)
+    expect(getRoot("pending-disconnect-all")).toBe(newRoot)
+    expect(getClient("pending-disconnect-all", false)).toBe(newClient)
+    expect(createAuthenticatedClient).toHaveBeenCalledTimes(2)
+  })
+
+  it("finishes Disconnect All when a SAP logout never responds", async () => {
+    vi.useFakeTimers()
+    try {
+      const client = {
+        login: vi.fn(),
+        logout: vi.fn(() => new Promise<void>(() => undefined)),
+        statelessClone: { login: vi.fn(), loggedin: false }
+      }
+      vi.mocked(RemoteManager.get).mockReturnValue({
+        byIdAsync: vi.fn().mockResolvedValue({
+          name: "stuck-global-logout",
+          url: "https://example.com",
+          username: "developer",
+          authMethod: "cert"
+        })
+      } as any)
+      vi.mocked(createAuthenticatedClient).mockResolvedValueOnce(client as any)
+      await getOrCreateRoot("stuck-global-logout")
+
+      const cleanup = disconnect()
+      await vi.advanceTimersByTimeAsync(5000)
+
+      await expect(cleanup).resolves.toBeUndefined()
+      expect(() => getRoot("stuck-global-logout")).toThrow()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("does not revive an old login after a removed folder reconnects", async () => {
+    vi.mocked(RemoteManager.get).mockReturnValue({
+      byIdAsync: vi.fn().mockResolvedValue({
+        name: "readded-during-login",
+        url: "https://example.com",
+        username: "developer",
+        authMethod: "cert"
+      })
+    } as any)
+    let finishOldLogin!: (client: any) => void
+    vi.mocked(createAuthenticatedClient).mockImplementationOnce(
+      () => new Promise(resolve => (finishOldLogin = resolve))
+    )
+    const oldLogin = getOrCreateRoot("readded-during-login")
+    await vi.waitFor(() => expect(finishOldLogin).toBeDefined())
+    await disconnectConnection("readded-during-login")
+    await clearConnectionFailure("readded-during-login")
+    finishOldLogin({ login: vi.fn(), statelessClone: { login: vi.fn() } })
+    await expect(oldLogin).rejects.toBeInstanceOf(__$mock_vscode.CancellationError)
+
+    const newClient = {
+      login: vi.fn(),
+      logout: vi.fn(),
+      statelessClone: { login: vi.fn(), loggedin: false }
+    }
+    vi.mocked(createAuthenticatedClient).mockResolvedValueOnce(newClient as any)
+    await getOrCreateRoot("readded-during-login")
+    expect(getClient("readded-during-login", false)).toBe(newClient)
+  })
+
+  it("disconnects a Basic client even when SSO cleanup cannot read configuration", async () => {
+    const client = {
+      login: vi.fn(),
+      logout: vi.fn().mockResolvedValue(undefined),
+      statelessClone: { login: vi.fn(), logout: vi.fn(), loggedin: true }
+    }
+    vi.mocked(RemoteManager.get).mockReturnValue({
+      byIdAsync: vi
+        .fn()
+        .mockResolvedValueOnce({
+          name: "isolated-basic-disconnect",
+          url: "https://example.com",
+          username: "developer",
+          password: "password",
+          authMethod: "basic"
+        })
+        .mockRejectedValue(new Error("configuration unavailable"))
+    } as any)
+    const { createClient } = await import("../config")
+    vi.mocked(createClient).mockReturnValueOnce(client as any)
+    vi.mocked(clearSsoCookies).mockClear()
+    await getOrCreateRoot("isolated-basic-disconnect")
+
+    await expect(disconnect()).resolves.toBeUndefined()
+
+    expect(client.logout).toHaveBeenCalledOnce()
+    expect(clearSsoCookies).not.toHaveBeenCalledWith("isolated-basic-disconnect")
+  })
+
+  it("clears SSO cookies on folder removal when no client was recreated", async () => {
+    vi.mocked(RemoteManager.get).mockReturnValue({
+      byIdAsync: vi.fn().mockResolvedValue({ authMethod: "browser_sso" })
+    } as any)
+    vi.mocked(clearSsoCookies).mockClear()
+
+    await disconnectConnection("unloaded-sso")
+
+    expect(clearSsoCookies).toHaveBeenCalledWith("unloaded-sso")
+  })
+
+  it("clears cookies and local state when logout fails", async () => {
+    const client = {
+      login: vi.fn(),
+      logout: vi.fn().mockRejectedValue(new Error("logout failed")),
+      statelessClone: {
+        login: vi.fn(),
+        logout: vi.fn().mockResolvedValue(undefined),
+        loggedin: true
+      }
+    }
+    vi.mocked(RemoteManager.get).mockReturnValue({
+      byIdAsync: vi.fn().mockResolvedValue({
+        name: "failed-logout",
+        url: "https://example.com",
+        username: "developer",
+        authMethod: "browser_sso"
+      })
+    } as any)
+    vi.mocked(createAuthenticatedClient).mockResolvedValueOnce(client as any)
+    vi.mocked(clearSsoCookies).mockClear()
+    await getOrCreateRoot("failed-logout")
+
+    await expect(disconnectConnection("failed-logout")).resolves.toBeUndefined()
+
+    expect(clearSsoCookies).toHaveBeenCalledWith("failed-logout")
+    expect(() => getRoot("failed-logout")).toThrow()
+  })
+
+  it("reuses one client for mixed-case connection IDs", async () => {
+    const client = {
+      login: vi.fn(),
+      logout: vi.fn(),
+      statelessClone: { login: vi.fn(), logout: vi.fn(), loggedin: true }
+    }
+    vi.mocked(RemoteManager.get).mockReturnValue({
+      byIdAsync: vi.fn().mockResolvedValue({
+        name: "dev100",
+        url: "https://example.com",
+        username: "developer",
+        authMethod: "browser_sso"
+      })
+    } as any)
+    vi.mocked(createAuthenticatedClient).mockResolvedValueOnce(client as any)
+
+    const [root, sameClient] = await Promise.all([
+      getOrCreateRoot("DEV100"),
+      getOrCreateClient("dev100", false)
+    ])
+
+    expect(sameClient).toBe(client)
+    expect(root.connId).toBe("DEV100")
+    expect(await getOrCreateRoot("dev100")).toBe(root)
+    expect(getClient("DEV100", false)).toBe(client)
+    expect(createAuthenticatedClient).toHaveBeenCalledTimes(1)
+    expect(client.login).toHaveBeenCalledTimes(1)
+  })
+
+  it("clears cookies for a mounted SSO folder without an in-memory client", async () => {
+    vi.mocked(RemoteManager.get).mockReturnValue({
+      byIdAsync: vi.fn().mockResolvedValue({ authMethod: "browser_sso" })
+    } as any)
+    vi.mocked(clearSsoCookies).mockClear()
+
+    await disconnect(["mounted-sso"])
+
+    expect(clearSsoCookies).toHaveBeenCalledWith("mounted-sso")
+  })
+
+  it("clears browser SSO cookies after logout but not during a preserved restart", async () => {
+    const client = {
+      login: vi.fn(),
+      logout: vi.fn().mockResolvedValue(undefined),
+      statelessClone: { login: vi.fn(), logout: vi.fn(), loggedin: true }
+    }
+    vi.mocked(RemoteManager.get).mockReturnValue({
+      byIdAsync: vi.fn().mockResolvedValue({
+        name: "browser-sso-cleared",
+        url: "https://example.com",
+        username: "developer",
+        authMethod: "browser_sso"
+      })
+    } as any)
+    vi.mocked(createAuthenticatedClient).mockResolvedValueOnce(client as any)
+    vi.mocked(clearSsoCookies).mockClear()
+    await getOrCreateRoot("browser-sso-cleared")
+
+    await disconnect([], true)
+    expect(clearSsoCookies).not.toHaveBeenCalled()
+
+    vi.mocked(createAuthenticatedClient).mockResolvedValueOnce(client as any)
+    await getOrCreateRoot("browser-sso-cleared")
+    await disconnect()
+    expect(client.logout).toHaveBeenCalledTimes(2)
+    expect(clearSsoCookies).toHaveBeenCalledWith("browser-sso-cleared")
+  })
+
+  it("preserves Browser SSO and logs out other clients during deactivation", async () => {
+    const preserved = {
+      login: vi.fn(),
+      logout: vi.fn(),
+      statelessClone: { login: vi.fn(), logout: vi.fn(), loggedin: true }
+    }
+    const other = {
+      login: vi.fn(),
+      logout: vi.fn(),
+      statelessClone: { login: vi.fn(), logout: vi.fn(), loggedin: true }
+    }
+    vi.mocked(RemoteManager.get).mockReturnValue({
+      byIdAsync: vi.fn().mockImplementation(async id => ({
+        name: id,
+        url: "https://example.com",
+        username: "developer",
+        authMethod: id === "preserved-sso" ? "browser_sso" : "cert"
+      }))
+    } as any)
+    vi.mocked(createAuthenticatedClient)
+      .mockResolvedValueOnce(preserved as any)
+      .mockResolvedValueOnce(other as any)
+    const root = await getOrCreateRoot("preserved-sso")
+    await getOrCreateRoot("other-sso")
+
+    await disconnect([], true)
+
+    expect(preserved.logout).toHaveBeenCalledOnce()
+    expect(preserved.statelessClone.logout).toHaveBeenCalledOnce()
+    expect(other.logout).toHaveBeenCalledOnce()
+    expect(other.statelessClone.logout).toHaveBeenCalledOnce()
+    expect(root.lockManager.requestUnlock).toHaveBeenCalledWith("/locked/source", true)
+    expect(LogOutPendingDebuggers).toHaveBeenCalled()
+    expect(clearSsoCookies).not.toHaveBeenCalledWith("preserved-sso")
+  })
+
+  it("finishes shutdown cleanup when a lock release or debugger logout fails", async () => {
+    const sso = {
+      login: vi.fn(),
+      logout: vi.fn(),
+      statelessClone: { login: vi.fn(), logout: vi.fn(), loggedin: true }
+    }
+    const other = {
+      login: vi.fn(),
+      logout: vi.fn().mockResolvedValue(undefined),
+      statelessClone: { login: vi.fn(), logout: vi.fn(), loggedin: true }
+    }
+    vi.mocked(RemoteManager.get).mockReturnValue({
+      byIdAsync: vi.fn().mockImplementation(async id => ({
+        name: id,
+        url: "https://example.com",
+        username: "developer",
+        authMethod: id === "unlock-fails-sso" ? "browser_sso" : "cert"
+      }))
+    } as any)
+    vi.mocked(createAuthenticatedClient)
+      .mockResolvedValueOnce(sso as any)
+      .mockResolvedValueOnce(other as any)
+    const ssoRoot = await getOrCreateRoot("unlock-fails-sso")
+    const otherRoot = await getOrCreateRoot("unlock-fails-cert")
+    vi.mocked(ssoRoot.lockManager.requestUnlock).mockRejectedValueOnce(new Error("unlock failed"))
+    let finishDebugger!: () => void
+    const debuggerLogout = new Promise<void>(resolve => (finishDebugger = resolve))
+    vi.mocked(LogOutPendingDebuggers).mockImplementationOnce(
+      () => [debuggerLogout, Promise.reject(new Error("debugger failed"))] as any
+    )
+
+    let settled = false
+    const shutdown = disconnect([], true).finally(() => (settled = true))
+    await vi.waitFor(() => expect(other.logout).toHaveBeenCalledOnce())
+    await Promise.resolve()
+    expect(settled).toBe(false)
+    finishDebugger()
+
+    await expect(shutdown).rejects.toThrow("unlock failed")
+    expect(otherRoot.lockManager.requestUnlock).not.toHaveBeenCalled()
+    expect(() => getRoot("unlock-fails-cert")).toThrow()
+    expect(() => getRoot("unlock-fails-sso")).toThrow()
+  })
+})
 
 describe("ADTSCHEME", () => {
   it("is 'adt'", () => {
@@ -103,26 +780,35 @@ describe("getRoot", () => {
 
 describe("rootIsConnected", () => {
   it("returns false when workspaceFolders is undefined", () => {
-    const { workspace } = require("vscode")
-    workspace.workspaceFolders = undefined
+    const { workspace } = __$mock_vscode
+    Object.defineProperty(workspace, "workspaceFolders", { value: undefined, configurable: true })
     expect(rootIsConnected("myconn")).toBe(false)
   })
 
   it("returns false when no matching ADT folder", () => {
-    const { workspace } = require("vscode")
-    workspace.workspaceFolders = [{ uri: { scheme: "file", authority: "myconn" } }]
+    const { workspace } = __$mock_vscode
+    Object.defineProperty(workspace, "workspaceFolders", {
+      value: [{ uri: { scheme: "file", authority: "myconn" } }],
+      configurable: true
+    })
     expect(rootIsConnected("myconn")).toBe(false)
   })
 
   it("returns true when matching ADT folder exists", () => {
-    const { workspace } = require("vscode")
-    workspace.workspaceFolders = [{ uri: { scheme: "adt", authority: "myconn" } }]
+    const { workspace } = __$mock_vscode
+    Object.defineProperty(workspace, "workspaceFolders", {
+      value: [{ uri: { scheme: "adt", authority: "myconn" } }],
+      configurable: true
+    })
     expect(rootIsConnected("myconn")).toBe(true)
   })
 
   it("is case-insensitive for connId", () => {
-    const { workspace } = require("vscode")
-    workspace.workspaceFolders = [{ uri: { scheme: "adt", authority: "myconn" } }]
+    const { workspace } = __$mock_vscode
+    Object.defineProperty(workspace, "workspaceFolders", {
+      value: [{ uri: { scheme: "adt", authority: "myconn" } }],
+      configurable: true
+    })
     expect(rootIsConnected("MYCONN")).toBe(true)
   })
 })

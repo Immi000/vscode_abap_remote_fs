@@ -1,64 +1,88 @@
-jest.mock(
-  "vscode",
-  () => ({
-    LanguageModelToolResult: jest.fn().mockImplementation((parts: any[]) => ({ parts })),
-    LanguageModelTextPart: jest.fn().mockImplementation((text: string) => ({ text })),
-    MarkdownString: jest.fn().mockImplementation((value: string) => ({ value })),
-    lm: { registerTool: jest.fn(() => ({ dispose: jest.fn() })) }
+vi.mock("vscode", () => ({
+  LanguageModelToolResult: vi.fn().mockImplementation(function (parts: any[]) {
+    return { parts }
   }),
-  { virtual: true }
-)
+  LanguageModelTextPart: vi.fn().mockImplementation(function (text: string) {
+    return { text }
+  }),
+  MarkdownString: vi.fn().mockImplementation(function (value: string) {
+    return { value }
+  }),
+  lm: {
+    registerTool: vi.fn(function () {
+      return { dispose: vi.fn() }
+    })
+  }
+}))
 
-jest.mock("../../adt/conections", () => ({
-  getClient: jest.fn(),
-  abapUri: jest.fn()
+vi.mock("../../adt/conections", () => ({
+  getOrCreateClient: vi.fn(),
+  abapUri: vi.fn()
 }))
-jest.mock("../telemetry", () => ({ logTelemetry: jest.fn() }))
-jest.mock("../funMessenger", () => ({ funWindow: { activeTextEditor: undefined } }))
-jest.mock("./toolRegistry", () => ({
-  registerToolWithRegistry: jest.fn(() => ({ dispose: jest.fn() }))
+vi.mock("../telemetry", () => ({ logTelemetry: vi.fn() }))
+vi.mock("../funMessenger", () => ({ funWindow: { activeTextEditor: undefined } }))
+vi.mock("./toolRegistry", () => ({
+  registerToolWithRegistry: vi.fn(function () {
+    return { dispose: vi.fn() }
+  })
 }))
-jest.mock("../abapCopilotLogger", () => ({
-  logCommands: { info: jest.fn(), error: jest.fn(), warn: jest.fn() }
+vi.mock("../abapCopilotLogger", () => ({
+  logCommands: { info: vi.fn(), error: vi.fn(), warn: vi.fn() }
 }))
-jest.mock("../abapSearchService", () => ({ getSearchService: jest.fn() }))
-jest.mock("./shared", () => ({
-  getOptimalObjectURI: jest.fn((type: string, uri: string) => uri + "/source/main"),
-  resolveCorrectURI: jest.fn((uri: string) => Promise.resolve(uri)),
-  getObjectEnhancements: jest.fn(() =>
-    Promise.resolve({ hasEnhancements: false, enhancements: [] })
-  ),
-  getTableTypeFromDD: jest.fn(() => Promise.resolve("")),
-  getTableStructureFromDD: jest.fn(() => Promise.resolve(""))
+vi.mock("../abapSearchService", () => ({ getSearchService: vi.fn() }))
+vi.mock("../systemOne", () => ({
+  readSystemOneFeature: vi.fn(),
+  scoreSystemOneCandidates: vi.fn()
 }))
-jest.mock("./toolGuard", () => ({
-  assertToolInvocationAuthorized: jest.fn(),
-  isToolInvocationAuthorized: jest.fn(() => true)
+vi.mock("./shared", () => ({
+  getOptimalObjectURI: vi.fn(function (type: string, uri: string) {
+    return uri + "/source/main"
+  }),
+  resolveCorrectURI: vi.fn(function (uri: string) {
+    return Promise.resolve(uri)
+  }),
+  getObjectEnhancements: vi.fn(function () {
+    return Promise.resolve({ hasEnhancements: false, enhancements: [] })
+  }),
+  getTableTypeFromDD: vi.fn(function () {
+    return Promise.resolve("")
+  }),
+  getTableStructureFromDD: vi.fn(function () {
+    return Promise.resolve("")
+  })
+}))
+vi.mock("./toolGuard", () => ({
+  assertToolInvocationAuthorized: vi.fn(),
+  isToolInvocationAuthorized: vi.fn(function () {
+    return true
+  })
 }))
 
 import { SearchABAPObjectLinesTool } from "./searchObjectLinesTool"
 import { getSearchService } from "../abapSearchService"
-import { getClient, abapUri } from "../../adt/conections"
+import { getOrCreateClient, abapUri } from "../../adt/conections"
 import { funWindow as window } from "../funMessenger"
 import { logTelemetry } from "../telemetry"
 import { getObjectEnhancements } from "./shared"
+import { readSystemOneFeature, scoreSystemOneCandidates } from "../systemOne"
+import type { Mock } from "vitest"
 
 const mockToken = {} as any
 function makeOptions(input: any = {}) {
   return { input } as any
 }
 
-const mockSearcher = { searchObjects: jest.fn() }
-const mockClient = { getObjectSource: jest.fn() }
+const mockSearcher = { searchObjects: vi.fn() }
+const mockClient = { getObjectSource: vi.fn() }
 
 describe("SearchABAPObjectLinesTool", () => {
   let tool: SearchABAPObjectLinesTool
 
   beforeEach(() => {
     tool = new SearchABAPObjectLinesTool()
-    jest.clearAllMocks()
-    ;(getSearchService as jest.Mock).mockReturnValue(mockSearcher)
-    ;(getClient as jest.Mock).mockReturnValue(mockClient)
+    vi.clearAllMocks()
+    ;(getSearchService as Mock).mockReturnValue(mockSearcher)
+    ;(getOrCreateClient as Mock).mockResolvedValue(mockClient)
     ;(window as any).activeTextEditor = undefined
   })
 
@@ -138,6 +162,15 @@ describe("SearchABAPObjectLinesTool", () => {
       )
       expect(result.confirmationMessages.message.value).toContain("5 context lines")
     })
+
+    it("shows the capped context count for requests above 10", async () => {
+      const result = await tool.prepareInvocation(
+        makeOptions({ objectName: "ZREPORT", searchTerm: "DATA", contextLines: 99 }),
+        mockToken
+      )
+
+      expect(result.confirmationMessages.message.value).toContain("10 context lines")
+    })
   })
 
   // =========================================================================
@@ -165,7 +198,7 @@ describe("SearchABAPObjectLinesTool", () => {
       ;(window as any).activeTextEditor = {
         document: { uri: { authority: "local", scheme: "file" } }
       }
-      ;(abapUri as jest.Mock).mockReturnValue(false)
+      ;(abapUri as Mock).mockReturnValue(false)
 
       await expect(
         tool.invoke(makeOptions({ objectName: "ZTEST", searchTerm: "DATA" }), mockToken)
@@ -176,7 +209,7 @@ describe("SearchABAPObjectLinesTool", () => {
       ;(window as any).activeTextEditor = {
         document: { uri: { authority: "dev100", scheme: "adt" } }
       }
-      ;(abapUri as jest.Mock).mockReturnValue(true)
+      ;(abapUri as Mock).mockReturnValue(true)
       mockSearcher.searchObjects.mockResolvedValue([])
 
       await tool.invoke(makeOptions({ objectName: "ZTEST", searchTerm: "DATA" }), mockToken)
@@ -223,6 +256,36 @@ describe("SearchABAPObjectLinesTool", () => {
         }
       ])
       mockClient.getObjectSource.mockResolvedValue(sourceCode)
+    })
+
+    it.each([
+      [undefined, 3],
+      [0, 0],
+      [10, 10],
+      [11, 10],
+      [100, 10]
+    ])("uses %s context lines with an effective count of %s", async (contextLines, expected) => {
+      const lines = Array.from({ length: 31 }, (_, index) =>
+        index === 15 ? "WRITE 'match'." : `DATA value_${index} TYPE i.`
+      )
+      mockClient.getObjectSource.mockResolvedValue(lines.join("\n"))
+
+      const result: any = await tool.invoke(
+        makeOptions({
+          objectName: "ZTEST",
+          searchTerm: "WRITE",
+          connectionId: "dev100",
+          contextLines
+        }),
+        mockToken
+      )
+      const text = result.parts[0].text
+
+      expect(text).toContain(`> ${lines[15]}`)
+      expect(text).toContain(lines[15 - expected!])
+      expect(text).toContain(lines[15 + expected!])
+      expect(text).not.toContain(lines[14 - expected!])
+      expect(text).not.toContain(lines[16 + expected!])
     })
 
     it.each(["Z*", "Y*", " z* ", " y* "])(
@@ -492,7 +555,7 @@ describe("SearchABAPObjectLinesTool", () => {
         }
       ])
       mockClient.getObjectSource.mockResolvedValue("REPORT zreport.\nWRITE 'base'.\n")
-      ;(getObjectEnhancements as jest.Mock).mockResolvedValue({
+      ;(getObjectEnhancements as Mock).mockResolvedValue({
         hasEnhancements: true,
         enhancements: [
           {
@@ -523,7 +586,7 @@ describe("SearchABAPObjectLinesTool", () => {
         }
       ])
       mockClient.getObjectSource.mockResolvedValue("REPORT zreport.\nDATA lv_test TYPE string.\n")
-      ;(getObjectEnhancements as jest.Mock).mockResolvedValue({
+      ;(getObjectEnhancements as Mock).mockResolvedValue({
         hasEnhancements: true,
         enhancements: [
           {
@@ -548,6 +611,156 @@ describe("SearchABAPObjectLinesTool", () => {
   // =========================================================================
   // invoke — table object search
   // =========================================================================
+  describe("invoke intent ranking", () => {
+    const readFeature = readSystemOneFeature as Mock
+    const score = scoreSystemOneCandidates as Mock
+    const input = {
+      objectName: "ZREPORT",
+      searchTerm: "matnr",
+      contextLines: 1,
+      connectionId: "dev100",
+      intent: " Find writes "
+    }
+
+    beforeEach(() => {
+      readFeature.mockReset()
+      score.mockReset()
+      mockSearcher.searchObjects.mockResolvedValue([
+        { name: "ZREPORT", type: "PROG/P", uri: "/sap/bc/adt/programs/programs/zreport" }
+      ])
+      mockClient.getObjectSource.mockResolvedValue(
+        "* matnr comment\nUPDATE mara SET matnr = 'X'.\nSELECT matnr FROM mara.\n"
+      )
+      ;(getObjectEnhancements as Mock).mockResolvedValue({
+        hasEnhancements: true,
+        enhancements: [{ name: "ZENH", uri: "/enh/zenh", code: "lv_matnr = 1.\n" }]
+      })
+      readFeature.mockReturnValue({ engine: "laya", cutoff: 0.5 })
+      // Order: three base matches, then the enhancement match.
+      score.mockResolvedValue([0.1, 0.9, 0.2, 0.7])
+    })
+
+    afterEach(() => {
+      ;(getObjectEnhancements as Mock).mockResolvedValue({
+        hasEnhancements: false,
+        enhancements: []
+      })
+    })
+
+    it("keeps matches at the cutoff, drops the rest, and sends each match with its context", async () => {
+      const result: any = await tool.invoke(makeOptions(input), mockToken)
+      const text = result.parts[0].text
+
+      expect(readFeature).toHaveBeenCalledWith("searchSource")
+      const options = score.mock.calls[0][0]
+      expect(options).toMatchObject({
+        feature: "searchSource",
+        engine: "laya",
+        batchSize: 10,
+        state: { intent: "Find writes", searchTerm: "matnr", searchMode: "literal text" }
+      })
+      expect(options.candidates).toHaveLength(4)
+      expect(options.question(options.candidates[1])).toMatchObject({
+        type: "noul",
+        instructions: {
+          candidate: {
+            object: "ZREPORT",
+            type: "PROG/P",
+            code: "  * matnr comment\n> UPDATE mara SET matnr = 'X'.\n  SELECT matnr FROM mara."
+          }
+        }
+      })
+      expect(text).toContain("Showing 2 of 4 matches")
+      expect(text).toContain("Base: 1 | Enhancement: 1")
+      expect(text).toContain("Base Source Matches (1):")
+      expect(text).toContain("UPDATE mara")
+      expect(text).toContain("Enhancement ZENH - Line 1")
+      expect(text).not.toContain("> * matnr comment")
+      expect(text).not.toContain("> SELECT matnr")
+    })
+
+    it.each([0, 10, 20])("clips long context around the marked line at index %s", async index => {
+      const matchedLine = "UPDATE mara SET matnr = 'X'."
+      const lines = Array.from({ length: 21 }, (_, line) =>
+        line === index ? matchedLine : `* ${"context".repeat(40)}`
+      )
+      mockClient.getObjectSource.mockResolvedValue(lines.join("\n"))
+      score.mockResolvedValue([0.9, 0.1])
+
+      const result: any = await tool.invoke(makeOptions({ ...input, contextLines: 10 }), mockToken)
+      const options = score.mock.calls[0][0]
+      const evidence = options.question(options.candidates[0]).instructions.candidate.code
+
+      expect(evidence).toContain(`> ${matchedLine}`)
+      expect(evidence.length).toBeLessThanOrEqual(1500)
+      expect(result.parts[0].text).toContain(options.candidates[0].code)
+    })
+
+    it("preserves the full marked line when it exceeds the context budget", async () => {
+      const matchedLine = `UPDATE mara SET matnr = '${"X".repeat(1600)}'.`
+      mockClient.getObjectSource.mockResolvedValue(`* before\n${matchedLine}\n* after`)
+      score.mockResolvedValue([0.9, 0.1])
+
+      await tool.invoke(makeOptions(input), mockToken)
+      const options = score.mock.calls[0][0]
+
+      expect(options.question(options.candidates[0]).instructions.candidate.code).toBe(
+        `> ${matchedLine}`
+      )
+    })
+
+    it("makes no model request while the feature is Off", async () => {
+      readFeature.mockReturnValue(undefined)
+      const result: any = await tool.invoke(makeOptions(input), mockToken)
+      expect(score).not.toHaveBeenCalled()
+      expect(result.parts[0].text).toContain("Base: 3 | Enhancement: 1")
+    })
+
+    it("omits an object whose matches are all hidden", async () => {
+      score.mockResolvedValue([0.1, 0.1, 0.1, 0.9])
+      const result: any = await tool.invoke(makeOptions(input), mockToken)
+      expect(result.parts[0].text).not.toContain("Base Source Matches")
+      expect(result.parts[0].text).toContain("Base: 0 | Enhancement: 1")
+    })
+
+    it("makes no model request without an intent", async () => {
+      await tool.invoke(makeOptions({ ...input, intent: "  " }), mockToken)
+      expect(score).not.toHaveBeenCalled()
+    })
+
+    it("returns every match when scoring fails", async () => {
+      score.mockResolvedValue(undefined)
+      const result: any = await tool.invoke(makeOptions(input), mockToken)
+      expect(result.parts[0].text).toContain("Base: 3 | Enhancement: 1")
+      expect(result.parts[0].text).not.toContain("Showing")
+    })
+
+    it("returns every match when none reaches the cutoff", async () => {
+      score.mockResolvedValue([0.1, 0.1, 0.1, 0.1])
+      const result: any = await tool.invoke(makeOptions(input), mockToken)
+      expect(result.parts[0].text).toContain("No match scored at least 0.5")
+      expect(result.parts[0].text).toContain("Base: 3 | Enhancement: 1")
+    })
+
+    it("does not rank more than 100 matches", async () => {
+      mockClient.getObjectSource.mockResolvedValue(
+        Array.from({ length: 101 }, () => "matnr = 1.").join("\n")
+      )
+      const result: any = await tool.invoke(makeOptions(input), mockToken)
+      expect(score).not.toHaveBeenCalled()
+      expect(result.parts[0].text).toContain("Not ranked: 102 matches")
+    })
+
+    it("rejects an intent that is not text", async () => {
+      await expect(tool.invoke(makeOptions({ ...input, intent: 5 }), mockToken)).rejects.toThrow(
+        "intent must be text"
+      )
+    })
+  })
+
+  // =========================================================================
+  // invoke — table object search
+  // =========================================================================
   describe("invoke table object search", () => {
     it("searches within complete table structure for TABL types", async () => {
       mockSearcher.searchObjects.mockResolvedValue([
@@ -558,7 +771,7 @@ describe("SearchABAPObjectLinesTool", () => {
         }
       ])
       // The tool internally calls getCompleteTableStructure (local helper)
-      // which uses getClient().getObjectSource()
+      // which uses getOrCreateClient().getObjectSource()
       mockClient.getObjectSource.mockResolvedValue("MANDT CLNT 3\nMATNR CHAR 40\nERSDA DATE 8\n")
 
       const result: any = await tool.invoke(

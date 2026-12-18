@@ -1,9 +1,9 @@
-jest.mock("../adt/conections", () => ({
-  getClient: jest.fn()
+vi.mock("../adt/conections", () => ({
+  getOrCreateClient: vi.fn()
 }))
-jest.mock("../config", () => ({
+vi.mock("../config", () => ({
   RemoteManager: {
-    get: jest.fn()
+    get: vi.fn()
   }
 }))
 
@@ -11,18 +11,19 @@ import {
   clearSystemInfoCache,
   getSAPSystemInfo,
   formatSAPSystemInfoAsText,
-  SAPSystemInfo,
-  SAPSystemType
+  type SAPSystemInfo,
+  type SAPSystemType
 } from "./sapSystemInfo"
-import { getClient } from "../adt/conections"
+import { getOrCreateClient } from "../adt/conections"
 import { RemoteManager } from "../config"
+import type { Mock } from "vitest"
 
-const mockGetClient = getClient as jest.Mock
-const mockRemoteManagerGet = RemoteManager.get as jest.Mock
+const mockGetClient = getOrCreateClient as Mock
+const mockRemoteManagerGet = RemoteManager.get as Mock
 
 function makeClient(queryResults: Record<string, any>) {
   return {
-    runQuery: jest.fn(async (sql: string) => {
+    runQuery: vi.fn(async function (sql: string) {
       if (sql.includes("T000")) return queryResults.t000 ?? null
       if (sql.includes("CVERS")) return queryResults.cvers ?? null
       if (sql.includes("SVERS")) return queryResults.svers ?? null
@@ -34,30 +35,29 @@ function makeClient(queryResults: Record<string, any>) {
 
 function makeRemoteManager(url = "https://my-sap.example.com", client = "100") {
   return {
-    byId: jest.fn().mockReturnValue({ url, client })
+    byId: vi.fn().mockReturnValue({ url, client })
   }
 }
 
 beforeEach(() => {
   clearSystemInfoCache()
-  jest.clearAllMocks()
+  vi.clearAllMocks()
 })
 
 // ─── getSAPSystemInfo ────────────────────────────────────────────────────────
 
 describe("getSAPSystemInfo", () => {
-  test("throws when no client found", async () => {
-    mockGetClient.mockReturnValue(null)
-    mockRemoteManagerGet.mockReturnValue(makeRemoteManager())
+  test("propagates lazy client initialization failures", async () => {
+    const error = new Error("Authentication failed")
+    mockGetClient.mockRejectedValueOnce(error)
 
-    await expect(getSAPSystemInfo("dev100")).rejects.toThrow(
-      "No client found for connection: dev100"
-    )
+    await expect(getSAPSystemInfo("dev100")).rejects.toBe(error)
+    expect(mockGetClient).toHaveBeenCalledWith("dev100")
   })
 
   test("throws when connection config not found", async () => {
-    mockGetClient.mockReturnValue(makeClient({}))
-    mockRemoteManagerGet.mockReturnValue({ byId: jest.fn().mockReturnValue(null) })
+    mockGetClient.mockResolvedValue(makeClient({}))
+    mockRemoteManagerGet.mockReturnValue({ byId: vi.fn().mockReturnValue(null) })
 
     await expect(getSAPSystemInfo("dev100")).rejects.toThrow(
       "Connection configuration not found for: dev100"
@@ -76,7 +76,7 @@ describe("getSAPSystemInfo", () => {
         }
       ]
     }
-    mockGetClient.mockReturnValue(makeClient({ t000 }))
+    mockGetClient.mockResolvedValue(makeClient({ t000 }))
     mockRemoteManagerGet.mockReturnValue(makeRemoteManager())
 
     const info = await getSAPSystemInfo("dev100")
@@ -96,7 +96,7 @@ describe("getSAPSystemInfo", () => {
         { COMPONENT: "SAP_BASIS", RELEASE: "757", EXTRELEASE: "", COMP_TYPE: "R" }
       ]
     }
-    mockGetClient.mockReturnValue(makeClient({ cvers }))
+    mockGetClient.mockResolvedValue(makeClient({ cvers }))
     mockRemoteManagerGet.mockReturnValue(makeRemoteManager())
 
     const info = await getSAPSystemInfo("dev100")
@@ -107,7 +107,7 @@ describe("getSAPSystemInfo", () => {
     const cvers = {
       values: [{ COMPONENT: "S4COREOP", RELEASE: "107", EXTRELEASE: "", COMP_TYPE: "R" }]
     }
-    mockGetClient.mockReturnValue(makeClient({ cvers }))
+    mockGetClient.mockResolvedValue(makeClient({ cvers }))
     mockRemoteManagerGet.mockReturnValue(makeRemoteManager())
 
     const info = await getSAPSystemInfo("dev100")
@@ -118,7 +118,7 @@ describe("getSAPSystemInfo", () => {
     const cvers = {
       values: [{ COMPONENT: "SAP_APPL", RELEASE: "617", EXTRELEASE: "", COMP_TYPE: "R" }]
     }
-    mockGetClient.mockReturnValue(makeClient({ cvers }))
+    mockGetClient.mockResolvedValue(makeClient({ cvers }))
     mockRemoteManagerGet.mockReturnValue(makeRemoteManager())
 
     const info = await getSAPSystemInfo("dev100")
@@ -129,7 +129,7 @@ describe("getSAPSystemInfo", () => {
     const cvers = {
       values: [{ COMPONENT: "SAP_BASIS", RELEASE: "750", EXTRELEASE: "", COMP_TYPE: "R" }]
     }
-    mockGetClient.mockReturnValue(makeClient({ cvers }))
+    mockGetClient.mockResolvedValue(makeClient({ cvers }))
     mockRemoteManagerGet.mockReturnValue(makeRemoteManager())
 
     const info = await getSAPSystemInfo("dev100")
@@ -140,7 +140,7 @@ describe("getSAPSystemInfo", () => {
     const cvers = {
       values: [{ COMPONENT: "SOME_CUSTOM", RELEASE: "100", EXTRELEASE: "", COMP_TYPE: "R" }]
     }
-    mockGetClient.mockReturnValue(makeClient({ cvers }))
+    mockGetClient.mockResolvedValue(makeClient({ cvers }))
     mockRemoteManagerGet.mockReturnValue(makeRemoteManager())
 
     const info = await getSAPSystemInfo("dev100")
@@ -149,7 +149,7 @@ describe("getSAPSystemInfo", () => {
 
   test("populates SAP release from SVERS", async () => {
     const svers = { values: [{ VERSION: "757" }] }
-    mockGetClient.mockReturnValue(makeClient({ svers }))
+    mockGetClient.mockResolvedValue(makeClient({ svers }))
     mockRemoteManagerGet.mockReturnValue(makeRemoteManager())
 
     const info = await getSAPSystemInfo("dev100")
@@ -160,7 +160,7 @@ describe("getSAPSystemInfo", () => {
     const ttz = {
       values: [{ TZONESYS: "CAT", ZONERULE: "P0200", DSTRULE: "NONE", DESCRIPT: "Central Africa" }]
     }
-    mockGetClient.mockReturnValue(makeClient({ ttz }))
+    mockGetClient.mockResolvedValue(makeClient({ ttz }))
     mockRemoteManagerGet.mockReturnValue(makeRemoteManager())
 
     const info = await getSAPSystemInfo("dev100")
@@ -175,7 +175,7 @@ describe("getSAPSystemInfo", () => {
     const ttz = {
       values: [{ TZONESYS: "EST", ZONERULE: "M0500", DSTRULE: "US", DESCRIPT: "Eastern Time" }]
     }
-    mockGetClient.mockReturnValue(makeClient({ ttz }))
+    mockGetClient.mockResolvedValue(makeClient({ ttz }))
     mockRemoteManagerGet.mockReturnValue(makeRemoteManager())
 
     const info = await getSAPSystemInfo("dev100")
@@ -188,7 +188,7 @@ describe("getSAPSystemInfo", () => {
         { TZONESYS: "IST", ZONERULE: "P0530", DSTRULE: "NONE", DESCRIPT: "India Standard Time" }
       ]
     }
-    mockGetClient.mockReturnValue(makeClient({ ttz }))
+    mockGetClient.mockResolvedValue(makeClient({ ttz }))
     mockRemoteManagerGet.mockReturnValue(makeRemoteManager())
 
     const info = await getSAPSystemInfo("dev100")
@@ -196,7 +196,7 @@ describe("getSAPSystemInfo", () => {
   })
 
   test("handles null/empty T000 query result gracefully", async () => {
-    mockGetClient.mockReturnValue(makeClient({ t000: null }))
+    mockGetClient.mockResolvedValue(makeClient({ t000: null }))
     mockRemoteManagerGet.mockReturnValue(makeRemoteManager())
 
     const info = await getSAPSystemInfo("dev100")
@@ -204,7 +204,7 @@ describe("getSAPSystemInfo", () => {
   })
 
   test("handles T000 query with empty values array", async () => {
-    mockGetClient.mockReturnValue(makeClient({ t000: { values: [] } }))
+    mockGetClient.mockResolvedValue(makeClient({ t000: { values: [] } }))
     mockRemoteManagerGet.mockReturnValue(makeRemoteManager())
 
     const info = await getSAPSystemInfo("dev100")
@@ -215,7 +215,7 @@ describe("getSAPSystemInfo", () => {
     const cvers = {
       values: [{ COMPONENT: "SAP_BASIS", RELEASE: "750", EXTRELEASE: "", COMP_TYPE: "R" }]
     }
-    mockGetClient.mockReturnValue(makeClient({ cvers }))
+    mockGetClient.mockResolvedValue(makeClient({ cvers }))
     mockRemoteManagerGet.mockReturnValue(makeRemoteManager())
 
     const info = await getSAPSystemInfo("dev100", false)
@@ -226,7 +226,7 @@ describe("getSAPSystemInfo", () => {
     const cvers = {
       values: [{ COMPONENT: "SAP_BASIS", RELEASE: "750", EXTRELEASE: "", COMP_TYPE: "R" }]
     }
-    mockGetClient.mockReturnValue(makeClient({ cvers }))
+    mockGetClient.mockResolvedValue(makeClient({ cvers }))
     mockRemoteManagerGet.mockReturnValue(makeRemoteManager())
 
     const info = await getSAPSystemInfo("dev100", true)
@@ -236,21 +236,21 @@ describe("getSAPSystemInfo", () => {
 
   test("caches result on second call (client.runQuery not called again)", async () => {
     const mockClient = makeClient({ svers: { values: [{ VERSION: "757" }] } })
-    mockGetClient.mockReturnValue(mockClient)
+    mockGetClient.mockResolvedValue(mockClient)
     mockRemoteManagerGet.mockReturnValue(makeRemoteManager())
 
     await getSAPSystemInfo("dev100")
-    const callCount = (mockClient.runQuery as jest.Mock).mock.calls.length
+    const callCount = (mockClient.runQuery as Mock).mock.calls.length
 
     await getSAPSystemInfo("dev100")
-    expect((mockClient.runQuery as jest.Mock).mock.calls.length).toBe(callCount)
+    expect((mockClient.runQuery as Mock).mock.calls.length).toBe(callCount)
   })
 
   test("different URL produces different cache keys (no cross-contamination)", async () => {
     const clientA = makeClient({ svers: { values: [{ VERSION: "757" }] } })
     const clientB = makeClient({ svers: { values: [{ VERSION: "750" }] } })
 
-    mockGetClient.mockReturnValueOnce(clientA).mockReturnValueOnce(clientB)
+    mockGetClient.mockResolvedValueOnce(clientA).mockResolvedValueOnce(clientB)
     mockRemoteManagerGet
       .mockReturnValueOnce(makeRemoteManager("https://sap-a.example.com"))
       .mockReturnValueOnce(makeRemoteManager("https://sap-b.example.com"))
@@ -264,22 +264,22 @@ describe("getSAPSystemInfo", () => {
 
   test("cache is invalidated after clearSystemInfoCache", async () => {
     const mockClient = makeClient({ svers: { values: [{ VERSION: "757" }] } })
-    mockGetClient.mockReturnValue(mockClient)
+    mockGetClient.mockResolvedValue(mockClient)
     mockRemoteManagerGet.mockReturnValue(makeRemoteManager())
 
     await getSAPSystemInfo("dev100")
-    const firstCallCount = (mockClient.runQuery as jest.Mock).mock.calls.length
+    const firstCallCount = (mockClient.runQuery as Mock).mock.calls.length
 
     clearSystemInfoCache()
     await getSAPSystemInfo("dev100")
-    expect((mockClient.runQuery as jest.Mock).mock.calls.length).toBeGreaterThan(firstCallCount)
+    expect((mockClient.runQuery as Mock).mock.calls.length).toBeGreaterThan(firstCallCount)
   })
 
   test("query errors are handled gracefully — result still returned", async () => {
     const faultyClient = {
-      runQuery: jest.fn().mockRejectedValue(new Error("DB error"))
+      runQuery: vi.fn().mockRejectedValue(new Error("DB error"))
     }
-    mockGetClient.mockReturnValue(faultyClient)
+    mockGetClient.mockResolvedValue(faultyClient)
     mockRemoteManagerGet.mockReturnValue(makeRemoteManager())
 
     const info = await getSAPSystemInfo("dev100")
@@ -289,7 +289,7 @@ describe("getSAPSystemInfo", () => {
   })
 
   test("queryTimestamp is a valid ISO string", async () => {
-    mockGetClient.mockReturnValue(makeClient({}))
+    mockGetClient.mockResolvedValue(makeClient({}))
     mockRemoteManagerGet.mockReturnValue(makeRemoteManager())
 
     const info = await getSAPSystemInfo("dev100")
@@ -299,12 +299,12 @@ describe("getSAPSystemInfo", () => {
 
   test("client number is padded to 3 digits in T000 query", async () => {
     const mockClient = makeClient({ t000: { values: [] } })
-    mockGetClient.mockReturnValue(mockClient)
+    mockGetClient.mockResolvedValue(mockClient)
     mockRemoteManagerGet.mockReturnValue(makeRemoteManager("https://sap.example.com", "1"))
 
     await getSAPSystemInfo("dev100")
 
-    const t000Call = (mockClient.runQuery as jest.Mock).mock.calls.find((c: any[]) =>
+    const t000Call = (mockClient.runQuery as Mock).mock.calls.find((c: any[]) =>
       c[0].includes("T000")
     )
     expect(t000Call![0]).toContain("'001'")
@@ -419,7 +419,7 @@ describe("client category descriptions via getSAPSystemInfo", () => {
     const t000 = {
       values: [{ MANDT: "100", MTEXT: "Client", CCCATEGORY: code, LOGSYS: "", CCNOCLIIND: "" }]
     }
-    mockGetClient.mockReturnValue(makeClient({ t000 }))
+    mockGetClient.mockResolvedValue(makeClient({ t000 }))
     mockRemoteManagerGet.mockReturnValue(
       makeRemoteManager(`https://sap-${code || "empty"}.example.com`)
     )
@@ -444,7 +444,7 @@ describe("change protection descriptions via getSAPSystemInfo", () => {
     const t000 = {
       values: [{ MANDT: "100", MTEXT: "Client", CCCATEGORY: "T", LOGSYS: "", CCNOCLIIND: code }]
     }
-    mockGetClient.mockReturnValue(makeClient({ t000 }))
+    mockGetClient.mockResolvedValue(makeClient({ t000 }))
     mockRemoteManagerGet.mockReturnValue(
       makeRemoteManager(`https://sap-cp-${code || "empty"}.example.com`)
     )

@@ -17,7 +17,41 @@ This document provides a comprehensive reference for all ABAP FS extension setti
 9. [Feed Subscriptions](#9-feed-subscriptions)
 10. [Blame Annotations](#10-blame-annotations)
 11. [Editor Defaults](#11-editor-defaults)
-12. [Write Policy](#12-write-policy)
+12. [Repository Comparison](#12-repository-comparison)
+13. [SAP Data Workbook](#13-sap-data-workbook)
+14. [Agent Chat (ACP)](#14-agent-chat-acp)
+15. [Edit Review (Keep / Undo)](#15-edit-review-keep--undo)
+16. [Experimental Activation Verification](#16-experimental-activation-verification)
+17. [System One (Jev and Laya)](#17-system-one-jev-and-laya)
+18. [Class Run Tool](#18-class-run-tool)
+19. [Write Policy](#19-write-policy)
+
+---
+
+## 16. Experimental Activation Verification
+
+### `abapfs.activation.experimentalVerification`
+
+- **Type:** boolean
+- **Default:** `false`
+- **Scope:** application (User Settings only; Workspace and Folder overrides are not supported)
+- **Status:** experimental and brittle
+
+Opt in to saved-editor source comparison, post-activation active-state checks, and automatic
+recovery of class methods SAP omitted from its inactive list during single-object activation.
+Method comparison reuses the repository formatter's ABAPLint token-aware whitespace normalization.
+Exact-save comparison stays stricter; both preserve literal contents and fall back to unmodified
+text (apart from CRLF normalization) when tokenization is unsafe.
+Unreadable source stops opted-in activation rather than bypassing verification.
+
+Recovery temporarily saves a comment into affected methods, restores the pre-activation source,
+and activates again. It verifies both saves and the final active source. Normal transport prompts
+can appear; cancellation, interruption, or concurrent edits can leave partial changes or the
+temporary comment in SAP. Review the inactive source before retrying. This is not an atomic
+operation. Leave disabled unless you need the workaround and accept these limitations.
+
+Does not affect Load unactivated objects or explicit batch activation, including their existing
+inactive-list verification. Takes effect on the next single-object activation; no reload needed.
 
 ---
 
@@ -55,6 +89,8 @@ The main setting for configuring SAP system connections. This is an object where
 | `language` | string | `"en"` | 2 chars | Login language code (ISO 639-1). |
 | `atcapprover` | string | `""` | - | Default ATC (ABAP Test Cockpit) approver username for exemption requests. |
 | `atcVariant` | string | `""` | - | Default ATC check variant to use for code quality checks. |
+| `landscape` | string | `""` | - | Optional free text naming the landscape this system belongs to (e.g. `S4 Finance`), so systems of the same landscape can be related. |
+| `clientType` | string | `""` | - | Optional free text describing the role of this system/client (e.g. `Configuration`, `Development`, `Unit Test`, `QA`, `Pre-Prod`, `Production`). |
 | `allowSelfSigned` | boolean | `false` | - | Accept self-signed SSL certificates. **Reduces connection security.** Use only for development servers. |
 | `customCA` | string | `"/secrets/myCA.pem"` | - | Path to custom Certificate Authority certificate file (PEM format) for corporate CAs. |
 | `diff_formatter` | string | `"ADT formatter"` | enum: `ADT formatter`, `AbapLint`, `simple` | Code formatter to use when comparing versions. |
@@ -107,6 +143,14 @@ The main setting for configuring SAP system connections. This is an object where
 
 ## 2. Fun Notifications
 
+### `abapfs.nativeNotifications`
+
+| Property | Type | Default | Description |
+|----------|------|---------|-------------|
+| `nativeNotifications` | boolean | `false` | Also show ABAP FS information, warning and error messages as OS notifications while VS Code is minimized or not focused. Enable in User Settings; messages and action buttons remain available inside VS Code. |
+
+Works in local desktop windows, not remote extension hosts. The extension includes the Windows and macOS notification helpers; Linux uses the desktop's `notify-send` utility. Status bar messages and progress updates are not mirrored.
+
 ### `abapfs.copilot.professionalNotifications`
 
 | Property | Type | Default | Description |
@@ -144,12 +188,19 @@ The MCP (Model Context Protocol) server allows external AI tools like Cursor, Cl
 |----------|------|---------|-------------|
 | `apiKey` | string | `""` | API key for MCP server authentication. Clients must include this as `Authorization: Bearer <key>`. Empty = no authentication (not recommended for shared machines). |
 
+### `abapfs.mcpServer.exposeEditTool`
+
+| Property | Type | Default | Description |
+|----------|------|---------|-------------|
+| `exposeEditTool` | boolean | `true` | Offer the `replace_string_in_abap_object` edit tool to MCP clients and Agent Chat agents. When `false`, they get all other ABAP FS tools (read-only access); Agent Chat agents can still edit with their own file tools. Copilot in VS Code always has the tool. Applies to new MCP sessions. |
+
 **Example:**
 ```json
 {
   "abapfs.mcpServer.autoStart": true,
   "abapfs.mcpServer.port": 4847,
-  "abapfs.mcpServer.apiKey": "your-secret-api-key"
+  "abapfs.mcpServer.apiKey": "your-secret-api-key",
+  "abapfs.mcpServer.exposeEditTool": true
 }
 ```
 
@@ -184,6 +235,19 @@ When enabled, all embedded SAP GUI actions (toolbar button, command palette, Run
 ```json
 {
   "abapfs.sapGui.useIntegratedBrowser": true
+}
+```
+
+### `abapfs.sapGui.useSapshcut`
+
+| Property | Type | Default | Scope | Description |
+|----------|------|---------|-------|-------------|
+| `useSapshcut` | boolean | `false` | application | On Windows, launch SAP GUI directly with `sapshcut.exe` instead of a temporary `.sap` shortcut. This may be faster on some systems, but is not guaranteed to work with every SAP GUI setup. If ABAP FS cannot start `sapshcut.exe`, it falls back to the standard `.sap` shortcut launch. |
+
+**Example:**
+```json
+{
+  "abapfs.sapGui.useSapshcut": true
 }
 ```
 
@@ -431,53 +495,6 @@ These are automatically applied but can be overridden in user settings.
 
 ---
 
-## 12. Write Policy
-
-Restricts which SAP objects ABAP FS may create, change, delete, activate or edit text elements for — for GitHub Copilot, the MCP server and manual actions alike. These settings are **only read from user settings**; workspace settings are ignored so an AI agent cannot weaken the policy. SAP authorizations (S_DEVELOP) remain the authoritative control.
-
-### `abapfs.writePolicy.enabled`
-
-| Property | Type | Default | Description |
-|----------|------|---------|-------------|
-| `enabled` | boolean | `false` | Turns the write policy on. |
-
-### `abapfs.writePolicy.mode`
-
-| Property | Type | Default | Values | Description |
-|----------|------|---------|--------|-------------|
-| `mode` | string | `"allowlist"` | `allowlist`, `denylist` | `allowlist`: only operations matching a rule are allowed. `denylist`: operations matching a rule are blocked. |
-
-### `abapfs.writePolicy.onViolation`
-
-| Property | Type | Default | Values | Description |
-|----------|------|---------|--------|-------------|
-| `onViolation` | string | `"block"` | `block`, `confirm` | `block`: refuse the operation (the AI receives the error). `confirm`: modal warning with "Allow once". MCP requests are always blocked. |
-
-### `abapfs.writePolicy.rules`
-
-Array of rules. A rule matches when all specified fields match; missing or empty fields match everything. Patterns support `*` and `?` and are case-insensitive.
-
-| Property | Type | Description |
-|----------|------|-------------|
-| `connections` | string[] | Connection IDs, e.g. `"dev*"` |
-| `packages` | string[] | Immediate package of the object, e.g. `"$TMP"`, `"Z_AI_SANDBOX*"`. Unknown packages never match. |
-| `names` | string[] | Object names, e.g. `"ZCL_AI_*"`. Includes are checked against their main object (class, function group). |
-| `types` | string[] | ADT object types, e.g. `"CLAS/OC"`, `"PROG/P"` |
-| `operations` | string[] | `write`, `delete`, `create`, `activate`, `textElements`. Omit for all operations. Saving text elements also activates, so `textElements` needs `activate` too. Unknown names never allow and always block. |
-
-**Example:**
-```json
-{
-  "abapfs.writePolicy.enabled": true,
-  "abapfs.writePolicy.rules": [
-    { "connections": ["dev*"], "packages": ["$TMP", "Z_AI_SANDBOX*"] },
-    { "connections": ["dev*"], "names": ["ZCL_AI_*"], "types": ["CLAS/OC"], "operations": ["write", "activate"] }
-  ]
-}
-```
-
----
-
 ## Quick Setup Guide
 
 ### Step 1: Add SAP Connection (Easiest Way)
@@ -534,6 +551,250 @@ Array of rules. A rule matches when all specified fields match; missing or empty
 
 ---
 
+## 12. Repository Comparison
+
+### `abapfs.repositoryWorkflows.root`
+
+| Type | Default | Scope | Description |
+|------|---------|-------|-------------|
+| string | `""` | Application | Folder containing persistent repository comparison workflows. Empty uses `~/.abapfs/repository-workflows`. Workflows are not automatically archived or deleted. |
+
+The folder contains SAP repository metadata and downloaded source snapshots. Keep it outside source control and protect it as sensitive development data.
+
+### `abapfs.repositoryWorkflows.defaultConcurrency`
+
+| Type | Default | Min/Max | Scope | Description |
+|------|---------|---------|-------|-------------|
+| number | `5` | 1-10 | Application | Global default used to initialize both source and target download concurrency for new workflows. Each workflow can then save separate values. |
+
+Local snapshot verification has a separate per-workflow control in the Repository Comparison webview and does not increase SAP requests.
+
+**Example:**
+
+```json
+{
+  "abapfs.repositoryWorkflows.root": "D:\\ABAP-FS\\repository-workflows",
+  "abapfs.repositoryWorkflows.defaultConcurrency": 4
+}
+```
+
+See [Repository Comparison](../../docs/repository-comparison/index.md) for the complete workflow.
+
+---
+
+## 13. SAP Data Workbook
+
+### `abapfs.workbook.tableWrap`
+
+- **Type:** boolean
+- **Default:** `true`
+- **What it does:** In SAP Data Workbook (`.sapwb`) result tables, long values wrap onto several lines instead of making the table wider than the screen. Turn it off to keep every row on one line (the table then scrolls sideways).
+- **Per cell:** a JavaScript cell can override it with `display.table(rows, { wrap: false })`.
+
+---
+
+## 14. Agent Chat (ACP)
+
+Experimental chat panel for external coding agents (Claude Code, Codex, Gemini CLI, GitHub Copilot CLI and other Agent Client Protocol agents). The agent runs as a local process; ABAP FS serves its file reads and writes from SAP and can hand it the ABAP FS tools.
+
+### Shared VS Code preferences
+
+Agent Chat reads these existing settings; it does not register or modify them:
+
+| Setting | Agent Chat behavior |
+|---------|---------------------|
+| `chat.fontSize`, `chat.fontFamily` | Transcript font; code retains the editor font. |
+| `chat.persistentProgress`, `chat.persistentProgressVerbosity` | When available and enabled: verbose expands reasoning/tool details; compact/conversation collapse completed groups. ACP retains its own layout. |
+| `chat.agent.thinkingStyle` | Legacy fallback when persistent progress is off: collapsed, collapsed preview, or fixed-height streaming reasoning. |
+| `chat.agent.thinking.collapsedTools` | Legacy fallback: `off` expands tool details; `withThinking`/`always` collapse completed groups. |
+| `chat.tools.autoExpandFailures` | Expand failed tool details and keep their group visible. |
+| `workbench.reduceMotion` | Reduce chat/mascot animation; `auto` follows the OS. |
+| `chat.notifyWindowOnResponseReceived` | `windowNotFocused` (default) notifies when VS Code is unfocused **or Agent Chat is hidden**; `always` notifies on every successful response; `off` disables completion notifications. |
+
+Settings changes apply live. Completion notifications use the normal VS Code information message, with OS mirroring only when `abapfs.nativeNotifications` is enabled and VS Code is unfocused. OS permissions apply; remote extension hosts cannot deliver native notifications. Visible chat does not need keyboard focus to suppress the default notification. Cancelled/failed turns and history replay do not notify. Enter-to-send and bottom-following retain their existing behavior without additional settings.
+
+### `abapfs.acp.enabled`
+
+| Property | Type | Default | Description |
+|----------|------|---------|-------------|
+| `enabled` | boolean | `true` | Show the **ABAP FS - Agent Chat** panel (secondary side bar). Turning it off stops all running agents. |
+
+### `abapfs.acp.agents`
+
+| Property | Type | Default | Description |
+|----------|------|---------|-------------|
+| `agents` | object | `{}` | Agents that can be connected, keyed by display name. Each entry has `command` (required), `args` (string array) and `env` (object). **Add Agent** in the panel offers built-in entries for common agents, run through `npx`; the first start downloads the agent from npm. |
+
+### `abapfs.acp.provideMcpServer`
+
+| Property | Type | Default | Description |
+|----------|------|---------|-------------|
+| `provideMcpServer` | boolean | `false` | Give each agent session the ABAP FS tools. ABAP FS starts its MCP server when needed and passes it over HTTP when the agent supports it, otherwise through a bundled stdio bridge. Leave off if the ABAP FS MCP server is already configured in the agent itself, otherwise the agent sees every tool twice. |
+
+### `abapfs.acp.autoApprovePermissions`
+
+| Property | Type | Default | Description |
+|----------|------|---------|-------------|
+| `autoApprovePermissions` | enum | `"ask"` | `ask` shows a picker for every permission request from the agent. `allowAll` approves all requests, including shell commands. |
+
+### `abapfs.acp.defaultWorkingDirectory`
+
+| Property | Type | Default | Description |
+|----------|------|---------|-------------|
+| `defaultWorkingDirectory` | string | `""` | Local folder the agent process and its terminal commands start in. Empty uses the first local workspace folder, or a private ABAP FS folder when the workspace only contains SAP systems. |
+
+### `abapfs.acp.logTraffic`
+
+| Property | Type | Default | Description |
+|----------|------|---------|-------------|
+| `logTraffic` | boolean | `false` | Log all ACP messages to the **ABAP FS Agents Traffic** output channel. Includes prompts and file contents. |
+
+**Example:**
+```json
+{
+  "abapfs.acp.enabled": true,
+  "abapfs.acp.provideMcpServer": true,
+  "abapfs.acp.agents": {
+    "Claude Code": {
+      "command": "npx",
+      "args": ["-y", "@agentclientprotocol/claude-agent-acp@latest"],
+      "env": {}
+    }
+  }
+}
+```
+
+See [Agent Chat](../../docs/agent-chat/index.md) for setup and usage.
+
+---
+
+## 15. Edit Review (Keep / Undo)
+
+### `abapfs.editReview.enabled`
+
+| Property | Type | Default | Description |
+|----------|------|---------|-------------|
+| `enabled` | boolean | `false` | Review ABAP edits made through `replace_string_in_abap_object` (by Copilot, Agent Chat agents or MCP clients) and by Agent Chat agents' own file edit tools. Edits are still saved to SAP immediately; the edited object opens with changes highlighted, **Keep** accepts them and **Undo** writes the source from before the edits back to SAP (inactive). Per file. Leave off when ABAP FS tools are used from clients outside VS Code. |
+
+**Example:**
+```json
+{
+  "abapfs.editReview.enabled": true
+}
+```
+
+---
+
+## 17. System One (Jev and Laya)
+
+Optional decision models that can filter the results of object search, find usages, and source search. Both engines are configured with environment variables, not settings; see [Decision Models: Jev and Laya](../../docs/ai/decision-models.md) for setup and [Use Jev or Laya in Copilot tools](../../docs/ai/decision-models.md#use-jev-or-laya-in-copilot-tools) for how the features work.
+
+### `abapfs.systemOne.features`
+
+| Property | Type | Default | Description |
+|----------|------|---------|-------------|
+| `search` | string | `"Off"` | Engine for object search. `Off` makes no model requests; `jev` or `laya` ranks `abapfs_search_objects` results when the tool call includes an `intent`. |
+| `findUsages` | string | `"Off"` | Engine for find usages. `jev` or `laya` hides `abapfs_find_usages` references whose source snippet does not fit the `intent`. Only applies when the call also sets `includeSnippets`. |
+| `searchSource` | string | `"Off"` | Engine for source search. `jev` or `laya` hides `abapfs_search_object_source` matches that do not fit the `intent`. |
+
+Shown as a table with one row per feature in the Settings editor.
+
+- **Scope:** application (User Settings only).
+- Object search sends the intent plus candidate names, types and descriptions. Find usages and source search also send ABAP source: the snippet of each reference or the matched line with its context lines. Jev is a hosted service run by TypeSafe AI; Laya runs where you host it.
+- Selecting an engine that is not configured, or one that fails, does not affect the tool: its normal results are returned unchanged. The whole ranking has 2 minutes.
+
+**Example:**
+```json
+{
+  "abapfs.systemOne.features": { "search": "jev", "findUsages": "Off", "searchSource": "Off" }
+}
+```
+
+### `abapfs.systemOne.cutoffs`
+
+| Property | Type | Default | Description |
+|----------|------|---------|-------------|
+| `search` | number (0 to 1) | `0.5` | Minimum score a candidate needs to be kept by object search. |
+| `findUsages` | number (0 to 1) | `0.5` | Minimum score a reference needs to be kept by find usages. |
+| `searchSource` | number (0 to 1) | `0.5` | Minimum score a match needs to be kept by source search. |
+
+Shown as a table with one row per feature in the Settings editor. Raise a value (e.g. `0.7`) for shorter lists; lower it to keep more. If nothing reaches the cutoff, the original results are returned. A value outside 0 to 1 is ignored and `0.5` is used.
+
+- **Scope:** application (User Settings only).
+- Only applies while the same feature in `abapfs.systemOne.features` is `jev` or `laya`.
+
+---
+
+## 18. Class Run Tool
+
+Settings for the `abapfs_run_class` AI tool. All are User Settings only (application scope).
+
+| Setting | Type | Default | Description |
+|---------|------|---------|-------------|
+| `abapfs.classRun.enabled` | boolean | `false` | Make the tool available to AI assistants. Copilot picks up the change straight away. For MCP clients, restart VS Code after turning it on or off, then start a new session in the MCP client. |
+| `abapfs.classRun.allowedClasses` | object | `{}` | Classes allowed per connection ID, by exact name (case-insensitive). No wildcards. Systems without an entry allow no classes. Applies immediately; no restart needed. |
+| `abapfs.classRun.inlineWaitSeconds` | number | `10` | Seconds (10-3600) to wait for the class to finish before returning a run ID. Does not stop the class. Applies immediately; no restart needed. |
+
+**Example:**
+```json
+{
+  "abapfs.classRun.enabled": true,
+  "abapfs.classRun.allowedClasses": {
+    "dev100": ["ZCL_DEMO_REPORT", "ZCL_DATA_FIX"]
+  },
+  "abapfs.classRun.inlineWaitSeconds": 10
+}
+```
+
+---
+
+## 19. Write Policy
+
+Restricts which SAP objects ABAP FS may create, change, delete, activate or edit text elements for — for GitHub Copilot, the MCP server, Agent Chat, the heartbeat and manual actions alike. These settings are **only read from user settings**; workspace settings are ignored so an AI agent cannot weaken the policy. SAP authorizations (S_DEVELOP) remain the authoritative control.
+
+### `abapfs.writePolicy.enabled`
+
+| Property | Type | Default | Description |
+|----------|------|---------|-------------|
+| `enabled` | boolean | `false` | Turns the write policy on. |
+
+### `abapfs.writePolicy.mode`
+
+| Property | Type | Default | Values | Description |
+|----------|------|---------|--------|-------------|
+| `mode` | string | `"allowlist"` | `allowlist`, `denylist` | `allowlist`: only operations matching a rule are allowed. `denylist`: operations matching a rule are blocked. |
+
+### `abapfs.writePolicy.onViolation`
+
+| Property | Type | Default | Values | Description |
+|----------|------|---------|--------|-------------|
+| `onViolation` | string | `"block"` | `block`, `confirm` | `block`: refuse the operation (the AI receives the error). `confirm`: modal warning with "Allow once". Requests from MCP clients, Agent Chat agents and the heartbeat are always blocked. |
+
+### `abapfs.writePolicy.rules`
+
+Array of rules. A rule matches when all specified fields match; missing or empty fields match everything. Patterns support `*` and `?` and are case-insensitive.
+
+| Property | Type | Description |
+|----------|------|-------------|
+| `connections` | string[] | Connection IDs, e.g. `"dev*"` |
+| `packages` | string[] | Immediate package of the object, e.g. `"$TMP"`, `"Z_AI_SANDBOX*"`. Unknown packages never match. |
+| `names` | string[] | Object names, e.g. `"ZCL_AI_*"`. Includes are checked against their main object (class, function group). |
+| `types` | string[] | ADT object types, e.g. `"CLAS/OC"`, `"PROG/P"` |
+| `operations` | string[] | `write`, `delete`, `create`, `activate`, `textElements`. Omit for all operations. Saving text elements also activates, so `textElements` needs `activate` too. Unknown names never allow and always block. |
+
+**Example:**
+```json
+{
+  "abapfs.writePolicy.enabled": true,
+  "abapfs.writePolicy.rules": [
+    { "connections": ["dev*"], "packages": ["$TMP", "Z_AI_SANDBOX*"] },
+    { "connections": ["dev*"], "names": ["ZCL_AI_*"], "types": ["CLAS/OC"], "operations": ["write", "activate"] }
+  ]
+}
+```
+
+---
+
 ## Troubleshooting
 
 | Issue | Setting to Check | Solution |
@@ -544,7 +805,13 @@ Array of rules. A rule matches when all specified fields match; missing or empty
 | ABAP Cleaner not working | `abapfs.cleaner.enabled`, `*.executablePath` | Both must be set. Verify `abap-cleanerc.exe` exists at the path. |
 | Subagents disabled automatically | `abapfs.subagents.models` | Configure an available model for each active agent through the unified panel or `abapfs_manage_subagents`. |
 | MCP server connection refused | `abapfs.mcpServer.autoStart`, `*.port` | Ensure autoStart is true, verify port isn't in use by another application. |
+| Agent Chat panel missing | `abapfs.acp.enabled` | On by default; check that a user or workspace setting hasn't turned it off. The panel is in the secondary side bar. |
+| Agent has no ABAP FS tools | `abapfs.acp.provideMcpServer` | Enable it and start a new chat, or add the MCP server in the agent's own config. |
+| MCP client or agent cannot edit with `replace_string_in_abap_object` | `abapfs.mcpServer.exposeEditTool` | Must be `true`; start a new MCP session after changing it. |
+| No Keep / Undo after AI edits | `abapfs.editReview.enabled` | Enable it. Edits through `replace_string_in_abap_object` and Agent Chat agents' file tools are tracked; edits written by MCP clients' own tools outside ABAP FS are not. |
+| MCP client doesn't list `abapfs_run_class` | `abapfs.classRun.enabled` | Enable it, restart VS Code, then start a new session in the MCP client. |
 | Password not saved in settings | (by design) | Passwords are stored in OS credential manager, not in settings files. |
+| Object search, find usages, or source search is not filtered by Jev or Laya | `abapfs.systemOne.features`, `abapfs.systemOne.cutoffs` | The feature's row must be `jev` or `laya`, the engine's environment variables must be set before VS Code starts, and the call must include an `intent` (find usages also needs `includeSnippets`). Exact name lookups in object search are never ranked. Set the ABAP FS output channel to Debug to see each engine call and its scores. |
 
 ---
 

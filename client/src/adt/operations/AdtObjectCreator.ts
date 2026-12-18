@@ -1,32 +1,32 @@
 import {
-  CreatableType,
-  CreatableTypeIds,
-  GroupTypeIds,
+  type CreatableType,
+  type CreatableTypeIds,
+  type GroupTypeIds,
   isGroupType,
-  NewObjectOptions,
-  NonGroupTypeIds,
+  type NewObjectOptions,
+  type NonGroupTypeIds,
   objectPath,
-  ObjectType,
+  type ObjectType,
   parentTypeId,
-  ParentTypeIds,
-  ValidateOptions,
-  PackageTypeId,
-  PackageSpecificData,
+  type ParentTypeIds,
+  type ValidateOptions,
+  type PackageTypeId,
+  type PackageSpecificData,
   hasPackageOptions,
-  NewPackageOptions,
-  PackageTypes,
+  type NewPackageOptions,
+  type PackageTypes,
   isPackageType,
   isBindingOptions,
-  NewBindingOptions,
+  type NewBindingOptions,
   BindinTypes
 } from "abap-adt-api"
 import { CreatableTypes } from "abap-adt-api"
-import { Uri, FileStat } from "vscode"
+import { Uri, type FileStat } from "vscode"
 import { funWindow as window } from "../../services/funMessenger"
-import { selectTransport, TransportPicker } from "../AdtTransports"
+import { selectTransport, type TransportPicker } from "../AdtTransports"
 import { fieldOrder, quickPick, rfsExtract, rfsTaskEither, rfsTryCatch, log } from "../../lib"
 import { MySearchResult, AdtObjectFinder, pathSequence, createUri } from "./AdtObjectFinder"
-import { getClient, getRoot } from "../conections"
+import { getOrCreateClient, getOrCreateRoot } from "../conections"
 import { isAbapFolder, isAbapStat, isFolder } from "abapfs"
 import { fromNode } from "abapobject"
 import { assertWriteAllowed, creationTarget } from "../../services/writePolicy"
@@ -64,11 +64,17 @@ export class AdtObjectCreator {
   constructor(private connId: string) {}
 
   public async getObjectTypes(uri: Uri): Promise<ObjectType[]> {
-    if (!this.types) this.types = await getClient(this.connId).loadTypes()
-    const parent = getRoot(this.connId).getNode(uri.path)
+    if (!this.types) this.types = await (await getOrCreateClient(this.connId)).loadTypes()
+    const parent = (await getOrCreateRoot(this.connId)).getNode(uri.path)
     let otype = parent && isAbapStat(parent) && parent.object.type
     if (otype === PACKAGE) otype = ""
     return this.types!.filter(x => x.PARENT_OBJECT_TYPE === otype)
+  }
+  public async getOwner() {
+    const client = await getOrCreateClient(this.connId)
+    if (client.username && !client.username.includes("@")) return client.username
+    const info = await client.getSystemInformation()
+    return info.userName.toUpperCase()
   }
   private async getAndRefreshParent(options: NewObjectOptions) {
     if (options.objtype !== "FUGR/FF") return
@@ -110,7 +116,7 @@ export class AdtObjectCreator {
         : await selectTransport(
             objContentPath,
             devclass,
-            getClient(this.connId),
+            await getOrCreateClient(this.connId),
             true,
             undefined,
             layer
@@ -127,7 +133,7 @@ export class AdtObjectCreator {
       // log("Step 6: About to call ADT createObject API");
       // log("Final options: " + JSON.stringify(options, null, 2));
 
-      await getClient(this.connId).createObject(options)
+      await (await getOrCreateClient(this.connId)).createObject(options)
       //log("Step 7: ADT createObject API call completed");
 
       const parent = await this.getAndRefreshParent(objDetails.options)
@@ -143,7 +149,7 @@ export class AdtObjectCreator {
           TECH_NAME: options.name
         },
         parent,
-        getRoot(this.connId).service
+        (await getOrCreateRoot(this.connId)).service
       )
       //log("Step 9: Object node created");
 
@@ -204,7 +210,8 @@ export class AdtObjectCreator {
         packagename: objDetails.parentName,
         swcomp: objDetails.swcomp,
         packagetype: objDetails.packagetype,
-        transportLayer: objDetails.transportLayer
+        transportLayer: objDetails.transportLayer,
+        checkmode: "basic"
       }
     } else if (isBindingOptions(objDetails)) {
       validateOptions = {
@@ -222,11 +229,11 @@ export class AdtObjectCreator {
         objtype: objDetails.objtype as NonGroupTypeIds,
         packagename: objDetails.parentName
       }
-    return getClient(this.connId).validateNewObject(validateOptions)
+    return (await getOrCreateClient(this.connId)).validateNewObject(validateOptions)
   }
 
   private async selectTransportLayer() {
-    const layers = await getClient(this.connId).packageSearchHelp("transportlayers")
+    const layers = await (await getOrCreateClient(this.connId)).packageSearchHelp("transportlayers")
     const items = layers.map(l => ({
       label: l.name,
       description: l.description,
@@ -284,7 +291,7 @@ export class AdtObjectCreator {
     return rfsExtract(serviceOptions)
   }
   private async getObjectDetails(uri: Uri | undefined): Promise<details> {
-    const hierarchy = pathSequence(getRoot(this.connId), uri)
+    const hierarchy = pathSequence(await getOrCreateRoot(this.connId), uri)
     let devclass: string = this.guessParentByType(hierarchy, PACKAGE)
     const objType = await this.guessOrSelectObjectType(hierarchy)
     // user didn't pick one...
@@ -293,7 +300,7 @@ export class AdtObjectCreator {
     if (!name) return
     const description = await this.askInput("description", false)
     if (!description) return
-    const responsible = getClient(this.connId).username.toUpperCase()
+    const responsible = await this.getOwner()
     const parentType = parentTypeId(objType.typeId)
     let parentName
     if (parentType !== PACKAGE) {
@@ -324,7 +331,7 @@ export class AdtObjectCreator {
       responsible,
       // Use the connection's logon language as master language, otherwise
       // abap-adt-api falls back to a hardcoded "EN" in the creation XML.
-      language: getClient(this.connId).language
+      language: (await getOrCreateClient(this.connId)).language
     }
     if (options.objtype === "SRVB/SVB") {
       const o = await this.getServiceOptions(options)
@@ -345,7 +352,7 @@ export class AdtObjectCreator {
   }
   private async findPackage(parent: MySearchResult) {
     if (parent.packageName) return parent.packageName
-    const root = getRoot(this.connId)
+    const root = await getOrCreateRoot(this.connId)
     const node = await root.findByAdtUri(parent.uri)
     if (!node) return ""
     const path = pathSequence(root, createUri(this.connId, node.path))

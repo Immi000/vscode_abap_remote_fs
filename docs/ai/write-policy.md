@@ -8,6 +8,8 @@ The policy is enforced where ABAP FS actually writes to SAP, so it applies equal
 
 - **GitHub Copilot** — ABAP FS language model tools and Copilot's built-in file edits on `adt://` files
 - **External AI clients via the [MCP server](../mcp-server.md)** (Cursor, Claude Code, Cline, ...)
+- **[Agent Chat](../agent-chat/index.md)** — agents' own file edits as well as their ABAP FS tools
+- **The [heartbeat](heartbeat.md)** — ABAP FS tools it calls in the background
 - **Manual actions** — saving in the editor, creating objects, activating, abapGit pull, ...
 
 > **Important:** The write policy is an additional safety net inside VS Code. SAP authorizations (authorization object `S_DEVELOP`) remain the authoritative control over what a user can change in the system.
@@ -20,7 +22,7 @@ All write policy settings are only read from your **user settings**. Values in a
 | ---------------------------------- | ------------- | ------------------------------------------------------------------------------------------------------------- |
 | `abapfs.writePolicy.enabled`       | `false`       | Turns the write policy on                                                                                     |
 | `abapfs.writePolicy.mode`          | `"allowlist"` | `allowlist`: only operations matching a rule are allowed. `denylist`: operations matching a rule are blocked |
-| `abapfs.writePolicy.onViolation`   | `"block"`     | `block`: refuse the operation. `confirm`: ask with an **Allow once** button (never for MCP requests)          |
+| `abapfs.writePolicy.onViolation`   | `"block"`     | `block`: refuse the operation. `confirm`: ask with an **Allow once** button (never for MCP, Agent Chat or heartbeat) |
 | `abapfs.writePolicy.rules`         | `[]`          | List of rules, see below                                                                                      |
 
 ## Example
@@ -78,24 +80,28 @@ Operation names are case-insensitive. A rule containing an unknown operation nam
 
 | Operation      | Covers                                                                                                                         |
 | -------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `write`        | Saving source code (editor saves, Copilot edits, `replace_string_in_abap_object`), creating a test include, Extract Method refactoring, abapGit pull (checked against the repository package, type `DEVC/K`) |
+| `write`        | Saving source code (editor saves, Copilot edits, `replace_string_in_abap_object`, repository comparison assisted apply), creating a test include, Extract Method refactoring, abapGit pull (checked against the repository package, type `DEVC/K`) |
 | `delete`       | Deleting objects                                                                                                               |
 | `create`       | Creating objects (command, create object editor, `abapfs_create_object` tool, RAP generator — every generated object)         |
 | `activate`     | Activating objects, including other inactive objects activated together and activation before unit test runs                  |
-| `textElements` | Creating or updating text elements (tool and text elements editor). Saving text elements also activates the object, so `activate` must be allowed as well |
+| `textElements` | Creating, updating or deleting text elements (tool and text elements editor). Saving text elements also activates the object, so `activate` must be allowed as well |
 
 ## Confirm Mode
 
 With `"abapfs.writePolicy.onViolation": "confirm"`, a violation shows a modal warning with an **Allow once** button instead of failing immediately. Closing the dialog blocks the operation.
 
-Requests that come from the **MCP server are always blocked** and never show this dialog, because the person at the keyboard may not be the one who triggered them.
+Requests from **MCP clients, Agent Chat agents and the heartbeat are always blocked** and never show this dialog, because the person at the keyboard may not be the one who triggered them.
+
+The [experimental activation verification](../object-management/activation.md) saves a class twice on its own to recover methods SAP left out. It never asks either: unless the rules allow `write` for the class, the activation is refused, because declining the second save would leave a temporary comment in SAP.
 
 ## Logging
 
-Every denied operation (and every **Allow once** override) is logged to the **ABAP FS** output channel with connection, operation, object type, name, package and source (`mcp` or `other`).
+Every denied operation (and every **Allow once** override) is logged to the **ABAP FS** output channel with connection, operation, object type, name, package and source (`mcp`, `agent-chat`, `heartbeat` or `other`).
 
 ## Limitations
 
 - Locks taken when you start typing in an editor are not restricted — only the actual save is.
 - Transport operations (release, delete, add user) are not object changes and are not covered.
+- Running code is not covered: the [class run tool](class-run.md), the Run Class command and the [ABAP REPL](../developer-tools/abap-repl.md) execute ABAP that can change anything your SAP user may change. The class run tool is off by default and has its own list of allowed classes.
+- Publishing service bindings, and linking, unlinking or switching the branch of an abapGit repository are not covered. abapGit pull is.
 - The check runs inside VS Code: changes made in SAP GUI, Eclipse ADT or other tools are not affected.

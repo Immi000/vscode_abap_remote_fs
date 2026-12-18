@@ -1,22 +1,24 @@
 import {
-  MainProgram,
-  CommLogEntryData,
-  AuthHeadersResponse,
+  type MainProgram,
+  type CommLogEntryData,
+  type AuthHeadersResponse,
+  type BrowserSsoCookieUpdate,
   getAuthMethod,
+  kerberosFailureDetails,
   hasCertAuthConfig,
   hasOAuthOnPremConfig
 } from "vscode-abap-remote-fs-sharedapi"
 import { log, channel, rangeApi2Vsc } from "./lib"
 import {
-  AbapObjectDetail,
+  type AbapObjectDetail,
   Methods,
-  StringWrapper,
-  AbapObjectSource,
+  type StringWrapper,
+  type AbapObjectSource,
   urlFromPath,
-  UriRequest,
-  SearchProgress
+  type UriRequest,
+  type SearchProgress
 } from "vscode-abap-remote-fs-sharedapi"
-import { ExtensionContext, Uri, ProgressLocation, workspace, WorkspaceEdit } from "vscode"
+import { type ExtensionContext, Uri, ProgressLocation, workspace, WorkspaceEdit } from "vscode"
 import {
   LanguageClient,
   TransportKind,
@@ -25,18 +27,28 @@ import {
 } from "vscode-languageclient/node"
 export let client: LanguageClient
 import { join } from "path"
-import { FixProposal, Delta, LogData } from "abap-adt-api"
+import { type FixProposal, type Delta, type LogData } from "abap-adt-api"
 import { command, AbapFsCommands } from "./commands"
 import { RemoteManager, formatKey } from "./config"
 import { futureToken } from "./oauth"
-import { getRoot, ADTSCHEME, uriRoot, getClient } from "./adt/conections"
+import {
+  getOrCreateRoot,
+  ADTSCHEME,
+  getOrCreateClient,
+  announceBrowserSsoLogin,
+  onBrowserSsoLogin,
+  refreshBrowserSsoCookies
+} from "./adt/conections"
 import { CallLogger } from "./adt/adtCommLog"
 import { isAbapFile } from "abapfs"
-import { AbapObject } from "abapobject"
+import { type AbapObject } from "abapobject"
 import { IncludeService, IncludeProvider } from "./adt/includes"
-import * as R from "ramda"
 import { funWindow as window } from "./services/funMessenger"
 import { buildCookieHeaders, errorMessage } from "./auth/utils"
+import { getKerberosCookies, refreshKerberosAuth } from "./auth/kerberos"
+import { getSsoCookies, storeSsoCookieHeader } from "./auth/browserSso"
+import { getCertPassphrase } from "./auth/certificate"
+import { buildOAuthOnPremAuth } from "./auth/oauthOnPrem"
 
 const uriErrors = new Map<string, boolean>()
 const uriError = (uri: string) => new Error(`File not found:${uri}`)
@@ -57,7 +69,7 @@ export async function vsCodeUri(
   if (cacheErrors && uriErrors.get(key)) throw uriError(uri)
 
   const tryUris = [normalizedUri, uri]
-  const root = getRoot(confKey)
+  const root = await getOrCreateRoot(confKey)
   let lastError: unknown
 
   for (const u of tryUris) {
@@ -95,7 +107,7 @@ async function readObjectSource(uri: string) {
   if (source.source) return source
 
   const url = Uri.parse(uri)
-  const root = uriRoot(url)
+  const root = await getOrCreateRoot(url.authority)
   const file = (await root.getNodeAsync(url.path)) || {}
   if (!isAbapFile(file)) throw new Error(`File not found:${uri}`)
   const code = await file.read()
@@ -116,7 +128,7 @@ function objectDetail(obj: AbapObject, mainProgram?: string) {
 
 async function objectDetailFromUrl(url: string) {
   const uri = Uri.parse(url)
-  const root = uriRoot(uri)
+  const root = await getOrCreateRoot(uri.authority)
   const obj = await root.getNodeAsync(uri.path)
   if (!isAbapFile(obj)) throw new Error("not found") // TODO error
 
@@ -149,10 +161,8 @@ async function getAuthHeaders(connId: string): Promise<AuthHeadersResponse | und
   const authMethod = getAuthMethod(conn)
   switch (authMethod) {
     case "kerberos": {
-      const { log: libLog } = await import("./lib")
       try {
-        libLog.debug(`[langClient] getAuthHeaders: re-negotiating kerberos for ${connId}`)
-        const { refreshKerberosAuth } = await import("./auth/kerberos")
+        log.trace("[kerberos][client] auth-bridge.refresh.start")
         const result = await refreshKerberosAuth(
           connId,
           conn.kerberosAuth,
@@ -160,53 +170,34 @@ async function getAuthHeaders(connId: string): Promise<AuthHeadersResponse | und
           conn.client,
           !!conn.allowSelfSigned
         )
-        libLog.debug(`[langClient] getAuthHeaders: kerberos refresh success for ${connId}`)
+        log.trace(
+          `[kerberos][client] auth-bridge.refresh.finished cookiesPresent=${!!result.headers?.Cookie}`
+        )
         return result.headers ? { httpHeaders: result.headers } : undefined
       } catch (e) {
-        libLog.debug(
-          `[langClient] getAuthHeaders: kerberos re-negotiation failed for ${connId}: ${errorMessage(e)}`
-        )
-        const { getKerberosCookies } = await import("./auth/kerberos")
+        log.trace(`[kerberos][client] auth-bridge.refresh.failed ${kerberosFailureDetails(e)}`)
         const cookies = await getKerberosCookies(connId)
-        libLog.debug(
-          `[langClient] getAuthHeaders: falling back to ${cookies.length} cached cookies for ${connId}`
-        )
+        log.trace(`[kerberos][client] auth-bridge.fallback cookieCount=${cookies.length}`)
         const httpHeaders = buildCookieHeaders(cookies)
         return httpHeaders ? { httpHeaders } : undefined
       }
     }
     case "browser_sso": {
-      const { log: libLog } = await import("./lib")
-      try {
-        libLog.debug(`[langClient] getAuthHeaders: resolving browser_sso cookies for ${connId}`)
-        const { buildBrowserSsoAuth, getSsoCookies } = await import("./auth/browserSso")
-        const result = await buildBrowserSsoAuth(connId, conn.url, conn.client)
-        if (result.headers) {
-          libLog.debug(`[langClient] getAuthHeaders: browser_sso capture resolved for ${connId}`)
-          return { httpHeaders: result.headers }
-        }
-
-        const cookies = await getSsoCookies(connId)
-        const httpHeaders = buildCookieHeaders(cookies)
-        return httpHeaders ? { httpHeaders } : undefined
-      } catch (e) {
-        libLog.debug(
-          `[langClient] getAuthHeaders: browser_sso capture failed for ${connId}: ${errorMessage(e)}`
-        )
-        const { getSsoCookies } = await import("./auth/browserSso")
-        const cookies = await getSsoCookies(connId)
-        const httpHeaders = buildCookieHeaders(cookies)
-        return httpHeaders ? { httpHeaders } : undefined
-      }
+      // Header requests must stay non-interactive. If these cookies fail, the server asks the
+      // extension host to run Browser SSO recovery explicitly.
+      const cookies = await getSsoCookies(connId)
+      log.debug(
+        `[langClient] getAuthHeaders: ${cookies.length} cached browser_sso cookies for ${connId}`
+      )
+      const httpHeaders = buildCookieHeaders(cookies)
+      return httpHeaders ? { httpHeaders } : undefined
     }
     case "cert": {
-      const { log: libLog } = await import("./lib")
       if (!hasCertAuthConfig(conn)) {
-        libLog.debug(`[langClient] getAuthHeaders: cert auth config missing for ${connId}`)
+        log.debug(`[langClient] getAuthHeaders: cert auth config missing for ${connId}`)
         return undefined
       }
-      libLog.debug(`[langClient] getAuthHeaders: returning cert paths for ${connId}`)
-      const { getCertPassphrase } = await import("./auth/certificate")
+      log.debug(`[langClient] getAuthHeaders: returning cert paths for ${connId}`)
       const passphrase = await getCertPassphrase(connId)
       return {
         certAuth: {
@@ -218,11 +209,9 @@ async function getAuthHeaders(connId: string): Promise<AuthHeadersResponse | und
       }
     }
     case "oauth_onprem": {
-      const { log: libLog } = await import("./lib")
-      libLog.debug(`[langClient] getAuthHeaders: fetching oauth_onprem token for ${connId}`)
-      const { buildOAuthOnPremAuth } = await import("./auth/oauthOnPrem")
+      log.debug(`[langClient] getAuthHeaders: fetching oauth_onprem token for ${connId}`)
       if (!hasOAuthOnPremConfig(conn)) {
-        libLog.debug(`[langClient] getAuthHeaders: oauth_onprem config missing for ${connId}`)
+        log.debug(`[langClient] getAuthHeaders: oauth_onprem config missing for ${connId}`)
         return undefined
       }
       try {
@@ -235,11 +224,11 @@ async function getAuthHeaders(connId: string): Promise<AuthHeadersResponse | und
         )
         if (typeof result.passwordOrFetcher === "function") {
           const token = await result.passwordOrFetcher()
-          libLog.debug(`[langClient] getAuthHeaders: returning Bearer token for ${connId}`)
+          log.debug(`[langClient] getAuthHeaders: returning Bearer token for ${connId}`)
           return { httpHeaders: { Authorization: `Bearer ${token}` } }
         }
       } catch (e) {
-        libLog.debug(
+        log.debug(
           `[langClient] getAuthHeaders: oauth_onprem token fetch failed for ${connId}: ${errorMessage(e)}`
         )
       }
@@ -248,6 +237,13 @@ async function getAuthHeaders(connId: string): Promise<AuthHeadersResponse | und
     default:
       return undefined
   }
+}
+
+async function storeBrowserSsoCookies(input: BrowserSsoCookieUpdate) {
+  if (!input || typeof input.connId !== "string" || typeof input.cookieHeader !== "string")
+    throw new Error("Invalid Browser SSO cookie update")
+  await storeSsoCookieHeader(input.connId, input.cookieHeader)
+  announceBrowserSsoLogin(input.connId)
 }
 
 let setProgress: ((prog: SearchProgress) => void) | undefined
@@ -326,6 +322,14 @@ export async function startLanguageClient(context: ExtensionContext) {
   )
 
   IncludeProvider.get().onDidSelectInclude(includeChanged)
+  onBrowserSsoLogin(connId => {
+    // A successful manual connection can wake a language-server client paused after an earlier
+    // cancelled or failed Browser SSO attempt.
+    if (client.state !== State.Running) return
+    client
+      .sendNotification(Methods.browserSsoLogin, connId)
+      .catch(error => log(`[langClient] Browser SSO login notification failed: ${error}`))
+  })
 
   client.onDidChangeState(e => {
     if (e.newState === State.Running) {
@@ -337,6 +341,9 @@ export async function startLanguageClient(context: ExtensionContext) {
       client.onRequest(Methods.setSearchProgress, setSearchProgress)
       client.onRequest(Methods.getToken, getToken)
       client.onRequest(Methods.getAuthHeaders, getAuthHeaders)
+      // Interactive browser work belongs in the extension host, not the language-server process.
+      client.onRequest(Methods.recoverBrowserSso, refreshBrowserSsoCookies)
+      client.onRequest(Methods.storeBrowserSsoCookies, storeBrowserSsoCookies)
       client.onNotification(Methods.commLogEntry, (entry: CommLogEntryData) =>
         CallLogger.get(entry.connId)?.add(hidrateLogData(entry.logData))
       )
@@ -353,12 +360,15 @@ export class LanguageCommands {
 
   public static async applyQuickFix(proposal: FixProposal, uri: string) {
     const u = Uri.parse(uri)
-    const cl = getClient(u.authority)
+    const cl = await getOrCreateClient(u.authority)
 
     const source = await readEditorObjectSource(uri)
 
     const deltaLine = (d: Delta) => d.range.start.line
-    const sortDelta = R.sortWith<Delta>([R.ascend(R.prop("uri")), R.descend(deltaLine)])
+    const sortDelta = (arr: Delta[]): Delta[] =>
+      [...arr].sort((a, b) =>
+        a.uri < b.uri ? -1 : a.uri > b.uri ? 1 : deltaLine(b) - deltaLine(a)
+      )
 
     const deltas = await cl.fixEdits(proposal, source.source).then(sortDelta)
     if (!deltas || deltas.length === 0) return

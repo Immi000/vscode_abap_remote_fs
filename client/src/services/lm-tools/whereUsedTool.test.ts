@@ -1,35 +1,54 @@
-jest.mock(
-  "vscode",
-  () => ({
-    LanguageModelToolResult: jest.fn().mockImplementation((parts: any[]) => ({ parts })),
-    LanguageModelTextPart: jest.fn().mockImplementation((text: string) => ({ text })),
-    MarkdownString: jest.fn().mockImplementation((text: string) => ({ text })),
-    lm: { registerTool: jest.fn(() => ({ dispose: jest.fn() })) }
+vi.mock("vscode", () => ({
+  LanguageModelToolResult: vi.fn().mockImplementation(function (parts: any[]) {
+    return { parts }
   }),
-  { virtual: true }
-)
+  LanguageModelTextPart: vi.fn().mockImplementation(function (text: string) {
+    return { text }
+  }),
+  MarkdownString: vi.fn().mockImplementation(function (text: string) {
+    return { text }
+  }),
+  lm: {
+    registerTool: vi.fn(function () {
+      return { dispose: vi.fn() }
+    })
+  }
+}))
 
-jest.mock("../../adt/conections", () => ({
-  getClient: jest.fn(),
-  getOrCreateRoot: jest.fn()
+vi.mock("../../adt/conections", () => ({
+  getOrCreateClient: vi.fn(),
+  getOrCreateRoot: vi.fn()
 }))
-jest.mock("../telemetry", () => ({ logTelemetry: jest.fn() }))
-jest.mock("./toolRegistry", () => ({
-  registerToolWithRegistry: jest.fn(() => ({ dispose: jest.fn() }))
+vi.mock("../telemetry", () => ({ logTelemetry: vi.fn() }))
+vi.mock("../systemOne", () => ({
+  readSystemOneFeature: vi.fn(),
+  scoreSystemOneCandidates: vi.fn()
 }))
-jest.mock("../abapSearchService", () => ({ getSearchService: jest.fn() }))
-jest.mock("./shared", () => ({
-  getOptimalObjectURI: jest.fn((type: string, uri: string) => uri + "/source/main")
+vi.mock("./toolRegistry", () => ({
+  registerToolWithRegistry: vi.fn(function () {
+    return { dispose: vi.fn() }
+  })
 }))
-jest.mock("./toolGuard", () => ({
-  assertToolInvocationAuthorized: jest.fn(),
-  isToolInvocationAuthorized: jest.fn(() => true)
+vi.mock("../abapSearchService", () => ({ getSearchService: vi.fn() }))
+vi.mock("./shared", () => ({
+  getOptimalObjectURI: vi.fn(function (type: string, uri: string) {
+    return uri + "/source/main"
+  })
+}))
+vi.mock("./toolGuard", () => ({
+  assertToolInvocationAuthorized: vi.fn(),
+  isToolInvocationAuthorized: vi.fn(function () {
+    return true
+  })
 }))
 
 import { ABAPWhereUsedTool } from "./whereUsedTool"
 import { getSearchService } from "../abapSearchService"
-import { getClient } from "../../adt/conections"
+import { getOrCreateClient } from "../../adt/conections"
 import { logTelemetry } from "../telemetry"
+import { normalizeUsageReferences } from "../whereUsedReferences"
+import { readSystemOneFeature, scoreSystemOneCandidates } from "../systemOne"
+import type { Mock } from "vitest"
 
 const mockToken = {} as any
 
@@ -37,10 +56,10 @@ function makeOptions(input: any = {}) {
   return { input } as any
 }
 
-const mockSearcher = { searchObjects: jest.fn() }
-const mockUsageReferences = jest.fn()
-const mockUsageReferenceSnippets = jest.fn()
-const mockGetObjectSource = jest.fn()
+const mockSearcher = { searchObjects: vi.fn() }
+const mockUsageReferences = vi.fn()
+const mockUsageReferenceSnippets = vi.fn()
+const mockGetObjectSource = vi.fn()
 const mockClient = {
   getObjectSource: mockGetObjectSource,
   statelessClone: {
@@ -70,14 +89,69 @@ function makeRef(
   }
 }
 
+describe("where-used reference normalization", () => {
+  it.each([true, "true"])("accepts metadata-only results with isResult %s", isResult => {
+    const reference = {
+      objectIdentifier: "",
+      isResult,
+      uri: "/sap/bc/adt/ddic/dataelements/z_element",
+      parentUri: "/sap/bc/adt/vit/wb/object_type/devck/object_name/Z_PACKAGE",
+      "adtcore:name": "Z_ELEMENT",
+      "adtcore:type": "DTEL/DE"
+    }
+    expect(normalizeUsageReferences([reference])).toEqual([{ ...reference, fullName: "Z_ELEMENT" }])
+  })
+  it.each([false, "false"])(
+    "rejects hierarchy entries with isResult %s even with source identifiers",
+    isResult => {
+      expect(normalizeUsageReferences([{ ...makeRef("ZPACKAGE"), isResult }])).toEqual([])
+    }
+  )
+  it.each([false, "false"])("keeps direct usages marked isResult %s", isResult => {
+    const reference = {
+      ...makeRef("ZMIMCL_RETAIL_COUNT_STOCK_DATA"),
+      isResult,
+      parentUri: "/sap/bc/adt/oo/classes/zmimcl_retail_count_stock_data",
+      usageInformation: "gradeDirect,includeProductive"
+    }
+    expect(normalizeUsageReferences([reference])).toEqual([
+      { ...reference, fullName: "ZMIMCL_RETAIL_COUNT_STOCK_DATA" }
+    ])
+  })
+  it("keeps legacy source identifiers without requiring isResult or metadata", () => {
+    expect(
+      normalizeUsageReferences([{ objectIdentifier: "ABAPFullName;ZREPORT;ZINCLUDE" }])
+    ).toEqual([{ objectIdentifier: "ABAPFullName;ZREPORT;ZINCLUDE", fullName: "ZREPORT" }])
+  })
+  it("rejects incomplete or unconfirmed metadata results", () => {
+    const reference = {
+      objectIdentifier: "",
+      isResult: true,
+      uri: "/dataelements/z_element",
+      "adtcore:name": "Z_ELEMENT",
+      "adtcore:type": "DTEL/DE"
+    }
+    expect(
+      normalizeUsageReferences([
+        {},
+        { ...reference, isResult: undefined },
+        { ...reference, uri: "" },
+        { ...reference, "adtcore:name": "" },
+        { ...reference, "adtcore:type": "" },
+        { objectIdentifier: "OtherIdentifier;ZREPORT" }
+      ])
+    ).toEqual([])
+  })
+})
+
 describe("ABAPWhereUsedTool", () => {
   let tool: ABAPWhereUsedTool
 
   beforeEach(() => {
     tool = new ABAPWhereUsedTool()
-    jest.clearAllMocks()
-    ;(getSearchService as jest.Mock).mockReturnValue(mockSearcher)
-    ;(getClient as jest.Mock).mockReturnValue(mockClient)
+    vi.clearAllMocks()
+    ;(getSearchService as Mock).mockReturnValue(mockSearcher)
+    ;(getOrCreateClient as Mock).mockResolvedValue(mockClient)
     mockGetObjectSource.mockResolvedValue("REPORT ztest.\nWRITE 'hello'.\n")
     mockUsageReferences.mockResolvedValue([])
     mockUsageReferenceSnippets.mockResolvedValue([])
@@ -165,6 +239,125 @@ describe("ABAPWhereUsedTool", () => {
   })
 
   describe("invoke", () => {
+    it("accepts metadata-only results but excludes package hierarchy nodes", async () => {
+      mockSearcher.searchObjects.mockResolvedValue([
+        { name: "ZDOMAIN", type: "DOMA/DD", uri: "/sap/bc/adt/ddic/domains/zdomain" }
+      ])
+      mockUsageReferences.mockResolvedValue([
+        {
+          objectIdentifier: "",
+          isResult: "true",
+          uri: "/sap/bc/adt/ddic/dataelements/z_element",
+          "adtcore:name": "Z_ELEMENT",
+          "adtcore:type": "DTEL/DE"
+        },
+        {
+          objectIdentifier: "",
+          isResult: "false",
+          uri: "/packages/zpackage",
+          "adtcore:name": "ZPACKAGE",
+          "adtcore:type": "DEVC/K"
+        }
+      ])
+      const result: any = await tool.invoke(
+        makeOptions({
+          objectName: "ZDOMAIN",
+          connectionId: "example",
+          includeSnippets: true,
+          filter: { objectNamePattern: "Z_*", objectTypes: ["DTEL/DE"], excludeSystemObjects: true }
+        }),
+        mockToken
+      )
+      expect(result.parts[0].text).toContain("Z_ELEMENT (1 reference)")
+      expect(result.parts[0].text).toContain("DTEL/DE")
+      expect(result.parts[0].text).toContain("Total references found: 1")
+      expect(result.parts[0].text).not.toContain("ZPACKAGE")
+      expect(mockUsageReferenceSnippets).not.toHaveBeenCalled()
+    })
+    it("requests snippets only for source references in mixed results", async () => {
+      mockSearcher.searchObjects.mockResolvedValue([
+        { name: "ZDOMAIN", type: "DOMA/DD", uri: "/sap/bc/adt/ddic/domains/zdomain" }
+      ])
+      mockUsageReferences.mockResolvedValue([
+        makeRef("ZSOURCE"),
+        {
+          objectIdentifier: "",
+          isResult: true,
+          uri: "/sap/bc/adt/ddic/structures/zagr_app/source/main#start=2,2;end=2,21",
+          parentUri: "/sap/bc/adt/ddic/structures/zagr_app",
+          "adtcore:name": "ZZARTICLE_SCAN_FLAG",
+          "adtcore:type": "TABL/DSF"
+        }
+      ])
+      const result: any = await tool.invoke(
+        makeOptions({
+          objectName: "ZDOMAIN",
+          connectionId: "example",
+          includeSnippets: true
+        }),
+        mockToken
+      )
+      expect(result.parts[0].text).toContain("Results: 2 of 2 references")
+      expect(result.parts[0].text).toContain("ZAGR_APP (1 reference)")
+      expect(result.parts[0].text).toContain("Usage Snippet: ZAGR_APP")
+      expect(result.parts[0].text).toContain("WRITE 'hello'.")
+      expect(mockGetObjectSource).toHaveBeenCalledWith(
+        "/sap/bc/adt/ddic/structures/zagr_app/source/main"
+      )
+      expect(mockUsageReferenceSnippets).toHaveBeenCalledWith([
+        expect.objectContaining({ objectIdentifier: "ABAPFullName;ZSOURCE" })
+      ])
+    })
+    it("maps function-module object types to the search service type", async () => {
+      mockSearcher.searchObjects.mockResolvedValue([
+        {
+          name: "Z_RETAIL_CS_GET_CA_SUBZONE",
+          type: "FUGR/FF",
+          uri: "/sap/bc/adt/functions/groups/zfim_retail_st_count_stock/fmodules/z_retail_cs_get_ca_subzone"
+        }
+      ])
+      const result: any = await tool.invoke(
+        makeOptions({
+          objectName: "Z_RETAIL_CS_GET_CA_SUBZONE",
+          objectType: "FUGR/FF",
+          connectionId: "example"
+        }),
+        mockToken
+      )
+      expect(mockSearcher.searchObjects).toHaveBeenCalledWith(
+        "Z_RETAIL_CS_GET_CA_SUBZONE",
+        ["FUNC"],
+        1
+      )
+      expect(result.parts[0].text).toContain("No references found")
+    })
+    it("excludes a metadata-only reference to the queried object itself", async () => {
+      mockSearcher.searchObjects.mockResolvedValue([
+        {
+          name: "ZIMS_TEST_SCAN_PROMOTION",
+          type: "TABL/DS",
+          uri: "/sap/bc/adt/ddic/structures/zims_test_scan_promotion"
+        }
+      ])
+      mockUsageReferences.mockResolvedValue([
+        {
+          objectIdentifier: "",
+          isResult: true,
+          uri: "/sap/bc/adt/ddic/structures/zims_test_scan_promotion",
+          "adtcore:name": "ZIMS_TEST_SCAN_PROMOTION",
+          "adtcore:type": "TABL/DS"
+        }
+      ])
+      const result: any = await tool.invoke(
+        makeOptions({
+          objectName: "ZIMS_TEST_SCAN_PROMOTION",
+          objectType: "TABL/DS",
+          connectionId: "example"
+        }),
+        mockToken
+      )
+      expect(result.parts[0].text).toContain("No references found")
+    })
     it("logs telemetry with connectionId", async () => {
       mockSearcher.searchObjects.mockResolvedValue([])
       await tool
@@ -193,7 +386,7 @@ describe("ABAPWhereUsedTool", () => {
     })
 
     it("wraps errors from client calls", async () => {
-      ;(getClient as jest.Mock).mockImplementation(() => {
+      ;(getOrCreateClient as Mock).mockImplementation(function () {
         throw new Error("where-used service down")
       })
       mockSearcher.searchObjects.mockResolvedValue([
@@ -727,6 +920,553 @@ describe("ABAPWhereUsedTool", () => {
       })
     })
 
+    describe("intent ranking", () => {
+      const searchObj = {
+        name: "ZTEST",
+        type: "PROG/P",
+        uri: "/sap/bc/adt/programs/programs/ztest"
+      }
+      const input = {
+        objectName: "ZTEST",
+        connectionId: "dev100",
+        includeSnippets: true,
+        intent: " Find writers "
+      }
+      const readFeature = readSystemOneFeature as Mock
+      const score = scoreSystemOneCandidates as Mock
+
+      beforeEach(() => {
+        readFeature.mockReset()
+        score.mockReset()
+        mockSearcher.searchObjects.mockResolvedValue([searchObj])
+        mockUsageReferences.mockResolvedValue([makeRef("ZA"), makeRef("ZB"), makeRef("ZC")])
+        mockUsageReferenceSnippets.mockResolvedValue([
+          {
+            objectIdentifier: "ABAPFullName;ZA",
+            snippets: [{ uri: { start: { line: 4 } }, content: "ztest=>write( )." }]
+          },
+          {
+            objectIdentifier: "ABAPFullName;ZB",
+            snippets: [{ uri: { start: { line: 9 } }, content: "ztest=>read( )." }]
+          }
+        ])
+        readFeature.mockReturnValue({ engine: "jev", cutoff: 0.5 })
+        score.mockResolvedValue([0.9, 0.1])
+      })
+
+      it("fetches snippets once and shows only the kept references and their snippets", async () => {
+        const result: any = await tool.invoke(makeOptions(input), mockToken)
+        const text = result.parts[0].text
+
+        expect(mockUsageReferenceSnippets).toHaveBeenCalledTimes(1)
+        expect(text).toContain("Showing 1 of 2 references")
+        expect(text).toContain("1 lower-scored references are hidden")
+        expect(text).toContain("1 references had no source snippet")
+        expect(text).toContain("ztest=>write( ).")
+        expect(text).not.toContain("ztest=>read( ).")
+        expect(text).toContain("ZA (")
+        expect(text).toContain("ZC (")
+        expect(text).not.toContain("ZB (")
+      })
+
+      it("sends the intent and target as state and the snippet inside the question", async () => {
+        await tool.invoke(makeOptions({ ...input, searchTerm: "write" }), mockToken)
+
+        const options = score.mock.calls[0][0]
+        expect(readFeature).toHaveBeenCalledWith("findUsages")
+        expect(options).toMatchObject({
+          feature: "findUsages",
+          engine: "jev",
+          batchSize: 10,
+          state: { intent: "Find writers", target: { name: "ZTEST", symbol: "WRITE" } }
+        })
+        expect(options.candidates.map((candidate: any) => candidate.reference.fullName)).toEqual([
+          "ZA",
+          "ZB"
+        ])
+        expect(options.question(options.candidates[0])).toMatchObject({
+          type: "noul",
+          instructions: { candidate: { object: "ZA", snippet: "Line 4: ztest=>write( )." } }
+        })
+      })
+
+      it("ranks the resolved symbol for a positional search without a searchTerm", async () => {
+        mockGetObjectSource.mockResolvedValue("CLASS ztest DEFINITION.\n  METHODS save.\nENDCLASS.")
+
+        const result: any = await tool.invoke(
+          makeOptions({ ...input, line: 2, character: 10 }),
+          mockToken
+        )
+
+        expect(mockUsageReferences).toHaveBeenCalledWith(`${searchObj.uri}/source/main`, 2, 10)
+        expect(result.parts[0].text).toContain("Analyzing symbol at position: `save`")
+        expect(score.mock.calls[0][0].state.target.symbol).toBe("save")
+      })
+
+      it("scores additional snippets and keeps a reference when its sixth snippet matches", async () => {
+        const snippets = [1, 10, 20, 30, 40, 50].map((line, index) => ({
+          uri: { start: { line } },
+          content: index === 5 ? "ztest=>write( )." : `ztest=>read( '${"X".repeat(600)}' ).`
+        }))
+        mockUsageReferenceSnippets.mockResolvedValue([
+          { objectIdentifier: "ABAPFullName;ZA", snippets },
+          {
+            objectIdentifier: "ABAPFullName;ZB",
+            snippets: [{ uri: { start: { line: 9 } }, content: "ztest=>read( )." }]
+          }
+        ])
+        score.mockResolvedValue([0.3, 0.2, 0.1, 0.15, 0.12, 0.9, 0.1])
+
+        const result: any = await tool.invoke(makeOptions(input), mockToken)
+        const options = score.mock.calls[0][0]
+
+        expect(options.candidates).toHaveLength(7)
+        expect(options.question(options.candidates[5]).instructions.candidate.snippet).toBe(
+          "Line 50: ztest=>write( )."
+        )
+        expect(result.parts[0].text).toContain("ZA (1 reference)")
+        expect(result.parts[0].text).not.toContain("ZB (")
+        expect(result.parts[0].text).toContain("Showing 1 of 2 references")
+        const text = result.parts[0].text
+        expect(text).toContain("Line 50: ztest=>write( ).")
+        expect(text).not.toContain("Line 1:")
+        expect(text).not.toContain("Line 10:")
+        expect(text).not.toContain("Line 20:")
+        expect(text).toContain("5 lower-scored snippet groups are hidden too")
+        expect(mockUsageReferenceSnippets).toHaveBeenCalledTimes(1)
+      })
+
+      it("judges a statement split across nearby snippets as one candidate and shows its lines in order", async () => {
+        mockUsageReferenceSnippets.mockResolvedValue([
+          {
+            objectIdentifier: "ABAPFullName;ZA",
+            snippets: [
+              { uri: { start: { line: 300 } }, content: "DATA lv_matnr TYPE ztest-matnr." },
+              { uri: { start: { line: 123 } }, content: "SELECT matnr meins" },
+              { uri: { start: { line: 124 } }, content: "FROM ztest" },
+              { uri: { start: { line: 127 } }, content: "WHERE matnr = lv_matnr." }
+            ]
+          }
+        ])
+        score.mockResolvedValue([0.9, 0.1])
+
+        const result: any = await tool.invoke(makeOptions(input), mockToken)
+        const options = score.mock.calls[0][0]
+        const text = result.parts[0].text
+
+        expect(options.candidates).toHaveLength(2)
+        expect(options.question(options.candidates[0]).instructions.candidate.snippet).toBe(
+          "Line 123: SELECT matnr meins\nLine 124: FROM ztest\n...\nLine 127: WHERE matnr = lv_matnr."
+        )
+        expect(options.question(options.candidates[1]).instructions.candidate.snippet).toBe(
+          "Line 300: DATA lv_matnr TYPE ztest-matnr."
+        )
+        expect(text).toContain("Line 123: SELECT matnr meins")
+        expect(text.indexOf("Line 123:")).toBeLessThan(text.indexOf("Line 124:"))
+        expect(text.indexOf("Line 124:")).toBeLessThan(text.indexOf("Line 127:"))
+        expect(text).not.toContain("Line 300:")
+        expect(text).not.toContain("\n...\n")
+      })
+
+      it("starts a new candidate when nearby snippets would exceed the context budget", async () => {
+        mockUsageReferenceSnippets.mockResolvedValue([
+          {
+            objectIdentifier: "ABAPFullName;ZA",
+            snippets: [1, 2].map(line => ({
+              uri: { start: { line } },
+              content: `ztest=>write( '${"X".repeat(1000)}' ).`
+            }))
+          }
+        ])
+        score.mockResolvedValue([0.9, 0.1])
+
+        await tool.invoke(makeOptions(input), mockToken)
+
+        expect(score.mock.calls[0][0].candidates).toHaveLength(2)
+      })
+
+      it.each([0, 10, 20])(
+        "preserves the matching line in long snippets at index %s",
+        async index => {
+          const matchedLine = "ztest=>write( )."
+          const content = Array.from({ length: 21 }, (_, line) =>
+            line === index ? matchedLine : `* ${"context".repeat(40)}`
+          ).join("\n")
+          mockUsageReferenceSnippets.mockResolvedValue([
+            {
+              objectIdentifier: "ABAPFullName;ZA",
+              snippets: [{ uri: { start: { line: 4 } }, content }]
+            }
+          ])
+          score.mockImplementation(async options =>
+            options.candidates.map((candidate: any) =>
+              options.question(candidate).instructions.candidate.snippet.includes(matchedLine)
+                ? 0.9
+                : 0.1
+            )
+          )
+
+          const result: any = await tool.invoke(makeOptions(input), mockToken)
+          const options = score.mock.calls[0][0]
+          const evidence = options.question(options.candidates[0]).instructions.candidate.snippet
+
+          expect(evidence).toContain(matchedLine)
+          expect(evidence.length).toBeLessThanOrEqual(1500)
+          expect(result.parts[0].text).toContain(content)
+        }
+      )
+
+      it("preserves a matching line longer than the clipping budget", async () => {
+        const matchedLine = `ztest=>write( '${"X".repeat(1600)}' ).`
+        mockUsageReferenceSnippets.mockResolvedValue([
+          {
+            objectIdentifier: "ABAPFullName;ZA",
+            snippets: [
+              { uri: { start: { line: 4 } }, content: `* before\n${matchedLine}\n* after` }
+            ]
+          }
+        ])
+        score.mockResolvedValue([0.9])
+
+        await tool.invoke(makeOptions(input), mockToken)
+        const options = score.mock.calls[0][0]
+
+        expect(options.question(options.candidates[0]).instructions.candidate.snippet).toBe(
+          matchedLine
+        )
+      })
+
+      it("preserves every target occurrence rather than clipping around the first mention", async () => {
+        const content = `* ZTEST context\n${"* context\n".repeat(200)}ztest=>write( ).`
+        mockUsageReferenceSnippets.mockResolvedValue([
+          {
+            objectIdentifier: "ABAPFullName;ZA",
+            snippets: [{ uri: { start: { line: 4 } }, content }]
+          }
+        ])
+        score.mockResolvedValue([0.9])
+
+        await tool.invoke(makeOptions(input), mockToken)
+        const options = score.mock.calls[0][0]
+        const evidence = options.question(options.candidates[0]).instructions.candidate.snippet
+
+        expect(evidence).toContain("* ZTEST context")
+        expect(evidence).toContain("ztest=>write( ).")
+      })
+
+      it("keeps original source offsets when case conversion would expand context characters", async () => {
+        const matchedLine = "ztest=>write( )."
+        const content = `* ${"\u00df".repeat(1800)}\n${matchedLine}\n${"* context\n".repeat(200)}`
+        mockUsageReferenceSnippets.mockResolvedValue([
+          {
+            objectIdentifier: "ABAPFullName;ZA",
+            snippets: [{ uri: { start: { line: 4 } }, content }]
+          }
+        ])
+        score.mockResolvedValue([0.9])
+
+        await tool.invoke(makeOptions(input), mockToken)
+        const options = score.mock.calls[0][0]
+        const evidence = options.question(options.candidates[0]).instructions.candidate.snippet
+
+        expect(evidence).toContain(matchedLine)
+        expect(evidence.length).toBeLessThanOrEqual(1500)
+      })
+
+      it("keeps long snippets intact when the target cannot be located", async () => {
+        const content = `${"* context\n".repeat(200)}CALL FUNCTION 'OTHER'.`
+        mockUsageReferenceSnippets.mockResolvedValue([
+          {
+            objectIdentifier: "ABAPFullName;ZA",
+            snippets: [{ uri: { start: { line: 4 } }, content }]
+          }
+        ])
+        score.mockResolvedValue([0.9])
+
+        await tool.invoke(makeOptions(input), mockToken)
+        const options = score.mock.calls[0][0]
+
+        expect(options.question(options.candidates[0]).instructions.candidate.snippet).toBe(
+          `Line 4: ${content}`
+        )
+      })
+
+      it("keeps SAP snippet order for equal scores", async () => {
+        mockUsageReferenceSnippets.mockResolvedValue([
+          {
+            objectIdentifier: "ABAPFullName;ZA",
+            snippets: Array.from({ length: 6 }, (_, index) => ({
+              uri: { start: { line: index + 1 } },
+              content: `ztest=>write_${index + 1}( ).`
+            }))
+          }
+        ])
+        score.mockResolvedValue([0.9, 0.9])
+
+        const result: any = await tool.invoke(makeOptions(input), mockToken)
+        const text = result.parts[0].text
+
+        expect(score.mock.calls[0][0].candidates).toHaveLength(2)
+        expect(text.indexOf("Line 1:")).toBeLessThan(text.indexOf("Line 2:"))
+        expect(text.indexOf("Line 4:")).toBeLessThan(text.indexOf("Line 5:"))
+        expect(text).not.toContain("Line 6:")
+      })
+
+      it("shows the best group's lines first, then the next group, up to the display limit", async () => {
+        mockUsageReferenceSnippets.mockResolvedValue([
+          {
+            objectIdentifier: "ABAPFullName;ZA",
+            snippets: [1, 2, 3, 50, 51, 52, 53].map(line => ({
+              uri: { start: { line } },
+              content: `ztest=>write_${line}( ).`
+            }))
+          }
+        ])
+        score.mockResolvedValue([0.6, 0.9])
+
+        const result: any = await tool.invoke(makeOptions(input), mockToken)
+        const text = result.parts[0].text
+
+        expect(score.mock.calls[0][0].candidates).toHaveLength(2)
+        for (const line of [50, 51, 52, 53, 1])
+          expect(text).toContain(`Line ${line}: ztest=>write_${line}( ).`)
+        expect(text.indexOf("Line 53:")).toBeLessThan(text.indexOf("Line 1:"))
+        expect(text).not.toContain("Line 2:")
+        expect(text).not.toContain("snippet groups are hidden")
+      })
+
+      it("never groups more snippets than it displays", async () => {
+        mockUsageReferenceSnippets.mockResolvedValue([
+          {
+            objectIdentifier: "ABAPFullName;ZA",
+            snippets: Array.from({ length: 7 }, (_, index) => ({
+              uri: { start: { line: index + 1 } },
+              content: `ztest=>write_${index + 1}( ).`
+            }))
+          }
+        ])
+        score.mockResolvedValue([0.9, 0.1])
+
+        await tool.invoke(makeOptions(input), mockToken)
+        const options = score.mock.calls[0][0]
+
+        expect(options.candidates).toHaveLength(2)
+        expect(options.candidates[0].indexes).toEqual([0, 1, 2, 3, 4])
+        expect(options.candidates[1].indexes).toEqual([5, 6])
+      })
+
+      it.each(["off", "no intent", "failed", "below cutoff"])(
+        "preserves SAP snippet order when ranking is %s",
+        async mode => {
+          mockUsageReferenceSnippets.mockResolvedValue([
+            {
+              objectIdentifier: "ABAPFullName;ZA",
+              snippets: Array.from({ length: 6 }, (_, index) => ({
+                uri: { start: { line: index + 1 } },
+                content: `ztest=>read_${index + 1}( ).`
+              }))
+            }
+          ])
+          if (mode === "off") readFeature.mockReturnValue(undefined)
+          score.mockResolvedValue(mode === "failed" ? undefined : [0.1, 0.2])
+
+          const result: any = await tool.invoke(
+            makeOptions({ ...input, intent: mode === "no intent" ? undefined : input.intent }),
+            mockToken
+          )
+          const text = result.parts[0].text
+
+          expect(text.indexOf("Line 1:")).toBeLessThan(text.indexOf("Line 2:"))
+          expect(text.indexOf("Line 4:")).toBeLessThan(text.indexOf("Line 5:"))
+          expect(text).not.toContain("Line 6:")
+          if (mode === "off" || mode === "no intent") expect(score).not.toHaveBeenCalled()
+        }
+      )
+
+      it.each(["Off", "without intent", "cancelled", "page too large"])(
+        "does not inspect undisplayed snippets when ranking is %s",
+        async mode => {
+          if (mode === "Off") readFeature.mockReturnValue(undefined)
+          if (mode === "page too large")
+            mockUsageReferences.mockResolvedValue([
+              makeRef("ZA"),
+              ...Array.from({ length: 100 }, (_, index) => makeRef(`ZR${index}`))
+            ])
+          const readUnusedSnippet = vi.fn(() => {
+            throw new Error("Undisplayed snippet must not be read when ranking is skipped")
+          })
+          const snippets = Array.from({ length: 6 }, (_, index) => ({
+            uri: { start: { line: index + 1 } },
+            content: `ztest=>read_${index + 1}( ).`
+          }))
+          Object.defineProperty(snippets[5], "content", { get: readUnusedSnippet })
+          mockUsageReferenceSnippets.mockResolvedValue([
+            {
+              objectIdentifier: "ABAPFullName;ZA",
+              snippets
+            }
+          ])
+
+          const result: any = await tool.invoke(
+            makeOptions({
+              ...input,
+              intent: mode === "without intent" ? undefined : input.intent,
+              maxResults: mode === "page too large" ? 101 : undefined
+            }),
+            mode === "cancelled" ? { ...mockToken, isCancellationRequested: true } : mockToken
+          )
+
+          expect(score).not.toHaveBeenCalled()
+          expect(readUnusedSnippet).not.toHaveBeenCalled()
+          expect(result.parts[0].text).toContain("Line 5: ztest=>read_5( ).")
+          expect(result.parts[0].text).not.toContain("Line 6: ztest=>read_6( ).")
+        }
+      )
+
+      it.each([
+        { content: undefined, matches: "4-7" },
+        { content: "", matches: "4-7" },
+        { content: "  \n  ", matches: "4-7" },
+        { content: undefined, matches: undefined }
+      ])("keeps references unranked when snippet content is %j", async snippet => {
+        mockUsageReferenceSnippets.mockResolvedValue([
+          {
+            objectIdentifier: "ABAPFullName;ZA",
+            snippets: [{ uri: { start: { line: 4 } }, content: "ztest=>write( )." }]
+          },
+          {
+            objectIdentifier: "ABAPFullName;ZB",
+            snippets: [{ uri: { start: { line: 9 } }, ...snippet }]
+          }
+        ])
+        score.mockResolvedValue([0.9])
+
+        const result: any = await tool.invoke(makeOptions(input), mockToken)
+
+        expect(
+          score.mock.calls[0][0].candidates.map((candidate: any) => candidate.reference.fullName)
+        ).toEqual(["ZA"])
+        expect(result.parts[0].text).toContain("2 references had no source snippet")
+        expect(result.parts[0].text).toContain("ZB (")
+        expect(result.parts[0].text).toContain("ZC (")
+      })
+
+      it("makes no model request when every snippet lacks source content", async () => {
+        mockUsageReferenceSnippets.mockResolvedValue([
+          {
+            objectIdentifier: "ABAPFullName;ZA",
+            snippets: [{ uri: { start: { line: 4 } }, matches: "4-7" }]
+          }
+        ])
+
+        const result: any = await tool.invoke(makeOptions(input), mockToken)
+
+        expect(score).not.toHaveBeenCalled()
+        expect(result.parts[0].text).toContain("no source snippets could be retrieved")
+        for (const name of ["ZA (", "ZB (", "ZC ("]) expect(result.parts[0].text).toContain(name)
+      })
+
+      it.each(["", "   ", "\n  \n"])(
+        "keeps directly fetched excerpts unranked when source content is %j",
+        async content => {
+          mockUsageReferences.mockResolvedValue([
+            makeRef("ZA"),
+            {
+              objectIdentifier: "",
+              isResult: true,
+              "adtcore:name": "ZMETADATA",
+              "adtcore:type": "PROG/P",
+              uri: "/sap/bc/adt/programs/programs/zmetadata/source/main#start=1,0"
+            }
+          ])
+          mockGetObjectSource.mockImplementation(async (uri: string) =>
+            uri.includes("/zmetadata/") ? content : "REPORT ztest.\nWRITE 'hello'.\n"
+          )
+          score.mockResolvedValue([0.9])
+
+          const result: any = await tool.invoke(makeOptions(input), mockToken)
+
+          expect(
+            score.mock.calls[0][0].candidates.map((candidate: any) => candidate.reference.fullName)
+          ).toEqual(["ZA"])
+          expect(result.parts[0].text).toContain("1 references had no source snippet")
+          expect(result.parts[0].text).toContain("ZMETADATA (")
+        }
+      )
+
+      it("preserves placeholder snippet output while the feature is Off", async () => {
+        readFeature.mockReturnValue(undefined)
+        mockUsageReferenceSnippets.mockResolvedValue([
+          {
+            objectIdentifier: "ABAPFullName;ZA",
+            snippets: [{ uri: { start: { line: 4 } }, matches: "4-7" }]
+          },
+          {
+            objectIdentifier: "ABAPFullName;ZB",
+            snippets: [{ uri: { start: { line: 9 } } }]
+          }
+        ])
+
+        const result: any = await tool.invoke(makeOptions(input), mockToken)
+        const baseline: any = await tool.invoke(
+          makeOptions({ ...input, intent: undefined }),
+          mockToken
+        )
+
+        expect(score).not.toHaveBeenCalled()
+        expect(result.parts[0].text).toBe(baseline.parts[0].text)
+        expect(result.parts[0].text).toContain("Line 4: 4-7")
+        expect(result.parts[0].text).toContain("Line 9: No content")
+      })
+
+      it("is skipped and fetches no snippets when includeSnippets is not set", async () => {
+        await tool.invoke(makeOptions({ ...input, includeSnippets: undefined }), mockToken)
+        expect(score).not.toHaveBeenCalled()
+        expect(mockUsageReferenceSnippets).not.toHaveBeenCalled()
+      })
+
+      it("is skipped while the feature is Off or without an intent", async () => {
+        readFeature.mockReturnValue(undefined)
+        await tool.invoke(makeOptions(input), mockToken)
+        readFeature.mockReturnValue({ engine: "jev", cutoff: 0.5 })
+        await tool.invoke(makeOptions({ ...input, intent: "  " }), mockToken)
+        expect(score).not.toHaveBeenCalled()
+      })
+
+      it("returns the same text as without intent when scoring fails", async () => {
+        score.mockResolvedValue(undefined)
+        const result: any = await tool.invoke(makeOptions(input), mockToken)
+        const baseline: any = await tool.invoke(
+          makeOptions({ ...input, intent: undefined }),
+          mockToken
+        )
+        expect(result.parts[0].text).toBe(baseline.parts[0].text)
+      })
+
+      it("returns every reference when none reaches the cutoff", async () => {
+        score.mockResolvedValue([0.2, 0.1])
+        const result: any = await tool.invoke(makeOptions(input), mockToken)
+        const text = result.parts[0].text
+        expect(text).toContain("scored at least 0.5")
+        for (const name of ["ZA (", "ZB (", "ZC ("]) expect(text).toContain(name)
+      })
+
+      it("does not rank a page larger than 100 references", async () => {
+        mockUsageReferences.mockResolvedValue(
+          Array.from({ length: 101 }, (_, index) => makeRef(`ZR${index}`))
+        )
+        const result: any = await tool.invoke(makeOptions({ ...input, maxResults: 101 }), mockToken)
+        expect(score).not.toHaveBeenCalled()
+        expect(result.parts[0].text).toContain("Not ranked: this page has 101 references")
+      })
+
+      it("rejects an intent that is not text", async () => {
+        await expect(tool.invoke(makeOptions({ ...input, intent: 5 }), mockToken)).rejects.toThrow(
+          "intent must be text"
+        )
+      })
+    })
+
     describe("error paths", () => {
       it("returns error when usageReferences call fails", async () => {
         mockSearcher.searchObjects.mockResolvedValue([
@@ -782,7 +1522,7 @@ describe("ABAPWhereUsedTool", () => {
           mockToken
         )
 
-        expect(mockSearcher.searchObjects).toHaveBeenCalledWith("ZTEST", ["CLAS/OC"], 1)
+        expect(mockSearcher.searchObjects).toHaveBeenCalledWith("ZTEST", ["CLAS"], 1)
       })
     })
   })

@@ -3,91 +3,89 @@
  * Covers FavItem, FavouritesProvider and the fixold/fixoldu helpers (via Favourite).
  */
 
-jest.mock(
-  "vscode",
-  () => {
-    return {
-      TreeItem: class TreeItem {
-        public label: string
-        public collapsibleState: number
-        public command: any
-        public contextValue: string = ""
-        constructor(label: string, collapsibleState?: number) {
-          this.label = label
-          this.collapsibleState = collapsibleState ?? 0
-        }
-      },
-      TreeItemCollapsibleState: { None: 0, Collapsed: 1, Expanded: 2 },
-      EventEmitter: jest.fn().mockImplementation(() => ({
+vi.mock("vscode", () => {
+  return {
+    TreeItem: class TreeItem {
+      public label: string
+      public collapsibleState: number
+      public command: any
+      public contextValue: string = ""
+      constructor(label: string, collapsibleState?: number) {
+        this.label = label
+        this.collapsibleState = collapsibleState ?? 0
+      }
+    },
+    TreeItemCollapsibleState: { None: 0, Collapsed: 1, Expanded: 2 },
+    EventEmitter: vi.fn().mockImplementation(function () {
+      return {
         event: {},
-        fire: jest.fn()
-      })),
-      Uri: {
-        parse: jest.fn((s: string) => ({
+        fire: vi.fn()
+      }
+    }),
+    Uri: {
+      parse: vi.fn(function (s: string) {
+        return {
           toString: () => s,
           authority: s.replace(/.*?:\/\//, "").split("/")[0] ?? "",
           path: "/" + (s.split("/").slice(3).join("/") || ""),
           scheme: s.split(":")[0],
-          with: jest.fn(({ path }: any) => ({
+          with: vi.fn(({ path }: any) => ({
             toString: () => `adt://dev100${path}`,
             authority: "dev100",
             path
           }))
-        }))
-      },
-      workspace: {
-        workspaceFolders: []
-      },
-      FileStat: {}
+        }
+      })
+    },
+    workspace: {
+      workspaceFolders: []
+    },
+    FileStat: {}
+  }
+})
+
+vi.mock("node:path", () => ({
+  resolve: vi.fn(function (...parts: string[]) {
+    return parts.join("/")
+  }),
+  dirname: vi.fn(function (p: string) {
+    return p.split("/").slice(0, -1).join("/")
+  })
+}))
+vi.mock("node:fs/promises", () => ({
+  mkdir: vi.fn().mockResolvedValue(undefined),
+  writeFile: vi.fn().mockResolvedValue(undefined),
+  readFile: vi.fn().mockRejectedValue(Object.assign(new Error("ENOENT"), { code: "ENOENT" }))
+}))
+
+vi.mock("../lib", () => ({
+  NSSLASH: "/",
+  isString: (v: any) => typeof v === "string"
+}))
+
+vi.mock("../adt/conections", () => ({
+  getOrCreateRoot: vi.fn(async function () {
+    return {
+      getNodeAsync: vi.fn().mockResolvedValue(undefined)
     }
-  },
-  { virtual: true }
-)
-
-jest.mock(
-  "fs-jetpack",
-  () => ({
-    path: jest.fn((...parts: string[]) => parts.join("/")),
-    fileAsync: jest.fn(),
-    readAsync: jest.fn().mockResolvedValue(null)
   }),
-  { virtual: true }
-)
+  getRoot: vi.fn(),
+  ADTSCHEME: "adt"
+}))
 
-jest.mock(
-  "../lib",
-  () => ({
-    NSSLASH: "/",
-    isString: (v: any) => typeof v === "string"
-  }),
-  { virtual: true }
-)
-
-jest.mock(
-  "../adt/conections",
-  () => ({
-    uriRoot: jest.fn(() => ({
-      getNodeAsync: jest.fn().mockResolvedValue(undefined)
-    })),
-    getRoot: jest.fn(),
-    ADTSCHEME: "adt"
-  }),
-  { virtual: true }
-)
-
-jest.mock(
-  "abapfs",
-  () => ({
-    isAbapFolder: jest.fn(),
-    isAbapStat: jest.fn(),
-    isFolder: jest.fn()
-  }),
-  { virtual: true }
-)
+vi.mock("abapfs", () => ({
+  isAbapFolder: vi.fn(),
+  isAbapStat: vi.fn(),
+  isFolder: vi.fn()
+}))
 
 import { FavItem, FavouritesProvider, Favourite } from "./favourites"
+import { getOrCreateRoot } from "../adt/conections"
+import * as __$mock_vscode from "vscode"
+import * as __$mock_fs_promises from "node:fs/promises"
+import type { Mock } from "vitest"
 
-const { TreeItemCollapsibleState } = require("vscode")
+const { TreeItemCollapsibleState } = __$mock_vscode
 
 describe("FavItem – string constructor (dynamic)", () => {
   it("creates a dynamic FavItem from string uri and label", () => {
@@ -138,18 +136,23 @@ describe("FavItem – Favourite constructor (non-dynamic)", () => {
   })
 
   it("returns empty children from getChildren when no uri", async () => {
+    vi.mocked(getOrCreateRoot).mockClear()
     const fav = new Favourite({ ...makeFav(), uri: "", children: [] })
     const item = new FavItem(fav)
     const children = await item.getChildren()
     expect(children).toEqual([])
+    expect(getOrCreateRoot).not.toHaveBeenCalled()
   })
 
   it("caches children after first getChildren call", async () => {
+    vi.mocked(getOrCreateRoot).mockClear()
     const fav = makeFav()
     const item = new FavItem(fav)
+    expect(getOrCreateRoot).not.toHaveBeenCalled()
     const c1 = await item.getChildren()
     const c2 = await item.getChildren()
     expect(c1).toBe(c2)
+    expect(getOrCreateRoot).toHaveBeenCalledExactlyOnceWith("dev100")
   })
 })
 
@@ -190,7 +193,7 @@ describe("FavouritesProvider", () => {
 
   it("refresh fires emitter", () => {
     const provider = FavouritesProvider.get()
-    const { EventEmitter } = require("vscode")
+    const { EventEmitter } = __$mock_vscode
     // The emitter is already created; we can spy on provider.refresh
     expect(() => provider.refresh()).not.toThrow()
   })
@@ -221,7 +224,7 @@ describe("FavouritesProvider", () => {
   })
 
   it("getChildren with no folders returns empty array", async () => {
-    const { workspace } = require("vscode")
+    const { workspace } = __$mock_vscode
     ;(workspace as any).workspaceFolders = []
     const provider = FavouritesProvider.get()
     const children = await provider.getChildren()
@@ -229,26 +232,28 @@ describe("FavouritesProvider", () => {
   })
 
   it("getChildren with single folder uses flat layout", async () => {
-    const { workspace, Uri } = require("vscode")
+    const { workspace, Uri } = __$mock_vscode
     ;(workspace as any).workspaceFolders = [
       { uri: { authority: "dev100", scheme: "adt", toString: () => "adt://dev100" } }
     ]
-    const { readAsync } = require("fs-jetpack")
-    ;(readAsync as jest.Mock).mockResolvedValueOnce([
-      [
-        "dev100",
+    const { readFile } = __$mock_fs_promises
+    ;(readFile as Mock).mockResolvedValueOnce(
+      JSON.stringify([
         [
-          {
-            label: "ZCL_TEST",
-            uri: "adt://dev100/pkg/zcl_test",
-            collapsibleState: 0,
-            children: [],
-            openUri: "",
-            isContainer: false
-          }
+          "dev100",
+          [
+            {
+              label: "ZCL_TEST",
+              uri: "adt://dev100/pkg/zcl_test",
+              collapsibleState: 0,
+              children: [],
+              openUri: "",
+              isContainer: false
+            }
+          ]
         ]
-      ]
-    ])
+      ])
+    )
     ;(FavouritesProvider as any).instance = undefined
     const provider = FavouritesProvider.get()
     provider.storagePath = "/some/path"
@@ -257,7 +262,7 @@ describe("FavouritesProvider", () => {
   })
 
   it("deleteFavourite does nothing if connId not in root", async () => {
-    const { workspace } = require("vscode")
+    const { workspace } = __$mock_vscode
     ;(workspace as any).workspaceFolders = []
     const provider = FavouritesProvider.get()
     const fav = new Favourite({

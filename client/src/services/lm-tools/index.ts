@@ -5,6 +5,7 @@
 
 import * as vscode from "vscode"
 import { registerToolWithRegistry } from "./toolRegistry"
+import { ActivateTool } from "./activateTool"
 import { registerMermaidTools } from "./mermaidTools"
 import { registerDumpAnalysisTool } from "./dumpAnalysisTool"
 import { registerTraceAnalysisTool } from "./traceAnalysisTool"
@@ -17,12 +18,16 @@ import { registerGetBatchLinesTool } from "./getBatchLinesTool"
 import { registerGetObjectByUriTool } from "./getObjectByUriTool"
 import { registerCreateObjectTool } from "./createObjectTool"
 import { registerOpenObjectTool } from "./openObjectTool"
+import { registerReplaceStringTool } from "./replaceStringTool"
+import { registerEditReview } from "../editReview"
 import { registerDownloadTool } from "./downloadTool"
 import { registerExecuteCommandTool } from "./executeCommandTool"
 import { registerGetWorkspaceUriTool } from "./getWorkspaceUriTool"
 import { registerGetObjectUrlTool } from "./getObjectUrlTool"
 import { registerDocumentationTool } from "./documentationTool"
+import { registerAbapKeywordDocuTool } from "./abapKeywordDocuTool"
 import { registerUnitTestTools } from "./unitTestTools"
+import { registerClassRunTool } from "./classRunTool"
 import { registerAtcTools } from "./atcTools"
 import { registerTransportTool } from "./transportTool"
 import { registerDataQueryTool } from "./dataQueryTool"
@@ -31,6 +36,7 @@ import { registerTestDocumentationTool } from "./testDocumentationTool"
 import { ManageTextElementsTool } from "./textElementsTools"
 import { registerSAPSystemInfoTool } from "./sapSystemInfoTool"
 import { registerConnectedSystemsTool } from "./connectedSystemsTool"
+import { registerWorkbookCellSettingsTool } from "./workbookCellSettingsTool"
 import { registerConfiguredSystemsTool } from "./configuredSystemsTool"
 import {
   ABAPDebugSessionTool,
@@ -57,6 +63,11 @@ import { WebviewManager } from "../webviewManager"
 import { registerHeartbeatTool, initializeHeartbeatService } from "../heartbeat"
 import { registerAdtDiscoveryTool } from "./adtDiscoveryTool"
 import { registerRelationAnalysisTool } from "./relationAnalysisTool"
+import { registerRepositoryWorkflowTools } from "./repositoryWorkflowTools"
+import { registerObjectTransportStatusTool } from "./objectTransportStatusTool"
+import { registerSetTransportForNextObjectSaveTool } from "./nextObjectSaveTransportTool"
+import { registerApplyRepositoryWorkflowObjectTool } from "./repositoryWorkflowApplyTool"
+import { registerRecordRepositoryWorkflowObjectActivationTool } from "./repositoryWorkflowActivationRecordTool"
 
 /**
  * Register all language model tools
@@ -74,6 +85,7 @@ export async function registerAllTools(context: vscode.ExtensionContext): Promis
   registerWhereUsedTool(context)
 
   // 3. Core Object Tools
+  context.subscriptions.push(registerToolWithRegistry("abapfs_activate_object", new ActivateTool()))
   registerSearchObjectsTool(context)
   registerGetObjectLinesTool(context)
   registerSearchObjectLinesTool(context)
@@ -82,16 +94,20 @@ export async function registerAllTools(context: vscode.ExtensionContext): Promis
   registerGetObjectByUriTool(context)
   registerCreateObjectTool(context)
   registerOpenObjectTool(context)
+  registerEditReview(context)
+  registerReplaceStringTool(context)
   registerDownloadTool(context)
   registerExecuteCommandTool(context)
   registerGetWorkspaceUriTool(context)
   registerGetObjectUrlTool(context)
 
-  // 4. Documentation Tool
+  // 4. Documentation Tools
   registerDocumentationTool(context)
+  registerAbapKeywordDocuTool(context)
 
   // 5. Unit Test Tools
   registerUnitTestTools(context)
+  registerClassRunTool(context)
 
   // 6. ATC Tools
   registerAtcTools(context)
@@ -119,6 +135,9 @@ export async function registerAllTools(context: vscode.ExtensionContext): Promis
   // 13. Connected Systems Tool (for MCP clients to discover available connections)
   registerConnectedSystemsTool(context)
   registerConfiguredSystemsTool(context)
+
+  // SAP Data Workbook cell settings (name, system marker, row limit)
+  registerWorkbookCellSettingsTool(context)
 
   // 14. Debugger Tools (6 tools)
   context.subscriptions.push(
@@ -170,6 +189,11 @@ export async function registerAllTools(context: vscode.ExtensionContext): Promis
   registerPlaywrightTestTool(context)
   // 22. ANST Enhancement Analysis Tool
   registerAnalyzeAnstEnhancementsTool(context)
+  registerRepositoryWorkflowTools(context)
+  registerObjectTransportStatusTool(context)
+  registerSetTransportForNextObjectSaveTool(context)
+  registerApplyRepositoryWorkflowObjectTool(context)
+  registerRecordRepositoryWorkflowObjectActivationTool(context)
 
   // Initialize heartbeat service (will auto-start if enabled in config)
   const heartbeatService = initializeHeartbeatService(context)

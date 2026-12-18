@@ -1,35 +1,34 @@
-jest.mock("../config", () => ({ connectedRoots: jest.fn() }), { virtual: false })
-jest.mock("../adt/conections", () => ({ getClient: jest.fn() }), { virtual: false })
-jest.mock(
-  "../services/funMessenger",
-  () => ({
-    funWindow: {
-      showWarningMessage: jest.fn(),
-      showQuickPick: jest.fn(),
-      showInputBox: jest.fn(),
-      showErrorMessage: jest.fn(),
-      createOutputChannel: jest.fn(() => ({
-        info: jest.fn(),
-        warn: jest.fn(),
-        error: jest.fn(),
-        debug: jest.fn(),
-        trace: jest.fn()
-      }))
-    }
-  }),
-  { virtual: false }
-)
-jest.mock("vscode", () => ({}), { virtual: true })
+vi.mock("../config", () => ({ connectedRoots: vi.fn() }))
+vi.mock("../adt/conections", () => ({ getOrCreateClient: vi.fn() }))
+vi.mock("../services/funMessenger", () => ({
+  funWindow: {
+    showWarningMessage: vi.fn(),
+    showQuickPick: vi.fn(),
+    showInputBox: vi.fn(),
+    showErrorMessage: vi.fn(),
+    createOutputChannel: vi.fn(function () {
+      return {
+        info: vi.fn(),
+        warn: vi.fn(),
+        error: vi.fn(),
+        debug: vi.fn(),
+        trace: vi.fn()
+      }
+    })
+  }
+}))
+vi.mock("vscode", () => ({}))
 
 import { resolveConnection, NotebookConnectionError } from "./connectionResolver"
 import { connectedRoots } from "../config"
-import { getClient } from "../adt/conections"
+import { getOrCreateClient } from "../adt/conections"
 import { funWindow as window } from "../services/funMessenger"
+import type { Mock } from "vitest"
 
-const mockConnectedRoots = connectedRoots as jest.Mock
-const mockGetClient = getClient as jest.Mock
-const mockShowWarningMessage = (window as any).showWarningMessage as jest.Mock
-const mockShowQuickPick = (window as any).showQuickPick as jest.Mock
+const mockConnectedRoots = connectedRoots as Mock
+const mockGetClient = getOrCreateClient as Mock
+const mockShowWarningMessage = (window as any).showWarningMessage as Mock
+const mockShowQuickPick = (window as any).showQuickPick as Mock
 
 describe("NotebookConnectionError", () => {
   test("is an Error subclass", () => {
@@ -50,7 +49,7 @@ describe("NotebookConnectionError", () => {
 })
 
 describe("resolveConnection — no systems", () => {
-  beforeEach(() => jest.clearAllMocks())
+  beforeEach(() => vi.clearAllMocks())
 
   test("throws NotebookConnectionError when no systems are connected", async () => {
     mockConnectedRoots.mockReturnValue(new Map())
@@ -61,16 +60,14 @@ describe("resolveConnection — no systems", () => {
 
 describe("resolveConnection — single system", () => {
   beforeEach(() => {
-    jest.clearAllMocks()
+    vi.clearAllMocks()
     const map = new Map([["dev100", {}]])
     mockConnectedRoots.mockReturnValue(map)
   })
 
   test("shows confirmation dialog when only one system connected", async () => {
     mockShowWarningMessage.mockResolvedValue("Yes, run")
-    mockGetClient.mockReturnValue({
-      /* mock client */
-    })
+    mockGetClient.mockResolvedValue({/* mock client */})
     await resolveConnection()
     expect(mockShowWarningMessage).toHaveBeenCalledWith(
       expect.stringContaining("dev100"),
@@ -79,10 +76,26 @@ describe("resolveConnection — single system", () => {
     )
   })
 
+  test("does not initialize a mounted system until confirmation completes", async () => {
+    let confirm!: (answer: string) => void
+    mockShowWarningMessage.mockReturnValue(
+      new Promise<string>(resolve => {
+        confirm = resolve
+      })
+    )
+    const client = { runQuery: vi.fn() }
+    mockGetClient.mockResolvedValue(client)
+    const pending = resolveConnection()
+    expect(mockGetClient).not.toHaveBeenCalled()
+    confirm("Yes, run")
+    await expect(pending).resolves.toEqual({ connectionId: "dev100", client })
+    expect(mockGetClient).toHaveBeenCalledWith("dev100")
+  })
+
   test("returns resolved connection when user confirms", async () => {
-    const fakeClient = { runQuery: jest.fn() }
+    const fakeClient = { runQuery: vi.fn() }
     mockShowWarningMessage.mockResolvedValue("Yes, run")
-    mockGetClient.mockReturnValue(fakeClient)
+    mockGetClient.mockResolvedValue(fakeClient)
     const result = await resolveConnection()
     expect(result.connectionId).toBe("dev100")
     expect(result.client).toBe(fakeClient)
@@ -92,13 +105,12 @@ describe("resolveConnection — single system", () => {
     mockShowWarningMessage.mockResolvedValue(undefined)
     await expect(resolveConnection()).rejects.toThrow(NotebookConnectionError)
     await expect(resolveConnection()).rejects.toThrow("cancelled")
+    expect(mockGetClient).not.toHaveBeenCalled()
   })
 
-  test("throws NotebookConnectionError when getClient throws", async () => {
+  test("throws NotebookConnectionError when getOrCreateClient throws", async () => {
     mockShowWarningMessage.mockResolvedValue("Yes, run")
-    mockGetClient.mockImplementation(() => {
-      throw new Error("client creation failed")
-    })
+    mockGetClient.mockRejectedValue(new Error("client creation failed"))
     await expect(resolveConnection()).rejects.toThrow(NotebookConnectionError)
     await expect(resolveConnection()).rejects.toThrow("connection failed")
   })
@@ -106,7 +118,7 @@ describe("resolveConnection — single system", () => {
 
 describe("resolveConnection — multiple systems", () => {
   beforeEach(() => {
-    jest.clearAllMocks()
+    vi.clearAllMocks()
     const map = new Map([
       ["dev100", {}],
       ["qas200", {}]
@@ -150,21 +162,19 @@ describe("resolveConnection — multiple systems", () => {
   })
 
   test("returns resolved connection for selected system", async () => {
-    const fakeClient = { runQuery: jest.fn() }
+    const fakeClient = { runQuery: vi.fn() }
     mockShowQuickPick.mockResolvedValue({ label: "qas200" })
     mockShowWarningMessage.mockResolvedValue("Yes, run")
-    mockGetClient.mockReturnValue(fakeClient)
+    mockGetClient.mockResolvedValue(fakeClient)
     const result = await resolveConnection()
     expect(result.connectionId).toBe("qas200")
     expect(result.client).toBe(fakeClient)
   })
 
-  test("throws NotebookConnectionError when getClient throws for selected system", async () => {
+  test("throws NotebookConnectionError when getOrCreateClient throws for selected system", async () => {
     mockShowQuickPick.mockResolvedValue({ label: "dev100" })
     mockShowWarningMessage.mockResolvedValue("Yes, run")
-    mockGetClient.mockImplementation(() => {
-      throw new Error("net error")
-    })
+    mockGetClient.mockRejectedValue(new Error("net error"))
     await expect(resolveConnection()).rejects.toThrow(NotebookConnectionError)
   })
 })

@@ -6,10 +6,12 @@
 import * as vscode from "vscode"
 import { registerToolWithRegistry } from "./toolRegistry"
 import { getSearchService } from "../abapSearchService"
+import { normalizeUsageReferences } from "../whereUsedReferences"
 import { getOptimalObjectURI } from "./shared"
 import { logTelemetry } from "../telemetry"
-import { getClient } from "../../adt/conections"
+import { getOrCreateClient } from "../../adt/conections"
 import { assertToolInvocationAuthorized } from "./toolGuard"
+import { maxDisplayedSnippets, rankUsageReferences, type UsageSnippet } from "./rankUsageReferences"
 
 // ============================================================================
 // INTERFACE
@@ -24,6 +26,7 @@ export interface IWhereUsedParameters {
   character?: number // Optional: character position for precise symbol search
   maxResults?: number // Maximum number of references to return (default: 50)
   includeSnippets?: boolean // Include code snippets showing usage context (warning: can be slow for large result sets)
+  intent?: string // Optional goal; with includeSnippets and System One enabled, references whose snippet does not fit are hidden
 
   // Pagination support - for large result sets
   startIndex?: number // Start from this result index (0-based). Use to skip earlier results and access later ones (e.g., startIndex: 5000 to get results starting from 5000)
@@ -97,7 +100,7 @@ export class ABAPWhereUsedTool implements vscode.LanguageModelTool<IWhereUsedPar
 
   async invoke(
     options: vscode.LanguageModelToolInvocationOptions<IWhereUsedParameters>,
-    _token: vscode.CancellationToken
+    token: vscode.CancellationToken
   ): Promise<vscode.LanguageModelToolResult> {
     assertToolInvocationAuthorized(options)
     let {
@@ -110,8 +113,11 @@ export class ABAPWhereUsedTool implements vscode.LanguageModelTool<IWhereUsedPar
       maxResults = 50,
       includeSnippets = false,
       startIndex = 0,
-      filter
+      filter,
+      intent
     } = options.input
+    if (intent !== undefined && typeof intent !== "string")
+      throw new Error("Where-used intent must be text.")
     logTelemetry("tool_find_where_used_called", { connectionId })
 
     try {
@@ -120,7 +126,8 @@ export class ABAPWhereUsedTool implements vscode.LanguageModelTool<IWhereUsedPar
 
       // First, search for the object to get its URI
       const searcher = getSearchService(actualConnectionId)
-      const searchTypes = objectType ? [objectType] : undefined
+      const searchType = objectType === "FUGR/FF" ? "FUNC" : objectType?.split("/")[0]
+      const searchTypes = searchType ? [searchType] : undefined
       const searchResults = await searcher.searchObjects(objectName, searchTypes, 1)
 
       if (!searchResults || searchResults.length === 0) {
@@ -140,7 +147,7 @@ export class ABAPWhereUsedTool implements vscode.LanguageModelTool<IWhereUsedPar
       }
 
       // Get the client and object source for where-used analysis
-      const client = getClient(actualConnectionId)
+      const client = await getOrCreateClient(actualConnectionId)
 
       // Get object source to determine the main URL and perform where-used search
       let mainUrl = objectInfo.uri
@@ -280,17 +287,22 @@ export class ABAPWhereUsedTool implements vscode.LanguageModelTool<IWhereUsedPar
       }
 
       // Filter and group references
-      const goodRefs = references.filter((ref: any) => {
-        const rparts = ref.objectIdentifier?.split(";")
-        return rparts && rparts[1] && rparts[0] === "ABAPFullName"
+      const normalizedRefs = normalizeUsageReferences(references)
+      const targetUri = objectInfo.uri?.split("#")[0]
+      const goodRefs = normalizedRefs.filter(ref => {
+        const referenceUri = ref.uri?.split("#")[0]
+        return !(
+          !ref.objectIdentifier &&
+          ref.fullName.toUpperCase() === objectInfo.name.toUpperCase() &&
+          referenceUri === targetUri
+        )
       })
 
       if (goodRefs.length === 0) {
-        return new vscode.LanguageModelToolResult([
-          new vscode.LanguageModelTextPart(
-            `No valid references found for ${objectName}${searchTerm ? ` (${searchTerm})` : ""}.`
-          )
-        ])
+        const message = normalizedRefs.length
+          ? `No references found for ${objectName}${searchTerm ? ` (${searchTerm})` : ""}.`
+          : `No valid references found for ${objectName}${searchTerm ? ` (${searchTerm})` : ""}.`
+        return new vscode.LanguageModelToolResult([new vscode.LanguageModelTextPart(message)])
       }
 
       const totalRawReferences = goodRefs.length
@@ -309,9 +321,7 @@ export class ABAPWhereUsedTool implements vscode.LanguageModelTool<IWhereUsedPar
           const pattern = this.wildcardToRegex(filter.objectNamePattern)
           const beforeCount = filteredRefs.length
           filteredRefs = filteredRefs.filter((ref: any) => {
-            const rparts = ref.objectIdentifier?.split(";")
-            const objName = rparts[1] || ""
-            return pattern.test(objName)
+            return pattern.test(ref.fullName)
           })
           filterStats.byObjectName = beforeCount - filteredRefs.length
         }
@@ -330,9 +340,7 @@ export class ABAPWhereUsedTool implements vscode.LanguageModelTool<IWhereUsedPar
         if (filter.excludeSystemObjects) {
           const beforeCount = filteredRefs.length
           filteredRefs = filteredRefs.filter((ref: any) => {
-            const rparts = ref.objectIdentifier?.split(";")
-            const objName = rparts[1] || ""
-            return /^[ZY]/i.test(objName)
+            return /^[ZY]/i.test(ref.fullName)
           })
           filterStats.bySystemExclusion = beforeCount - filteredRefs.length
         }
@@ -353,9 +361,9 @@ export class ABAPWhereUsedTool implements vscode.LanguageModelTool<IWhereUsedPar
       }
 
       // Apply pagination (startIndex)
-      const paginatedRefs = filteredRefs.slice(startIndex, startIndex + maxResults)
+      const pageRefs = filteredRefs.slice(startIndex, startIndex + maxResults)
 
-      if (paginatedRefs.length === 0) {
+      if (pageRefs.length === 0) {
         return new vscode.LanguageModelToolResult([
           new vscode.LanguageModelTextPart(
             `No references found at index range ${startIndex}-${startIndex + maxResults}. ` +
@@ -364,6 +372,92 @@ export class ABAPWhereUsedTool implements vscode.LanguageModelTool<IWhereUsedPar
           )
         ])
       }
+
+      // Snippets are fetched before the output is built so System One can judge each reference
+      const sourceReferences = pageRefs.filter(ref => {
+        const parts = ref.objectIdentifier?.split(";")
+        return parts?.[0] === "ABAPFullName" && parts[1]?.trim()
+      })
+      let sourceSnippets: any[] = []
+      let snippetError: unknown
+      const excerpts = new Map<
+        any,
+        { sourceUri: string; start: number; end: number; text: string }
+      >()
+      if (includeSnippets) {
+        if (sourceReferences.length) {
+          try {
+            sourceSnippets = await client.statelessClone.usageReferenceSnippets(sourceReferences)
+          } catch (error) {
+            snippetError = error
+          }
+        }
+        const sourceByUri = new Map<string, string>()
+        for (const ref of pageRefs.filter(ref => !sourceReferences.includes(ref))) {
+          const location = ref.uri?.match(/^(.*\/source\/main)#start=(\d+),\d+/)
+          if (!location) continue
+          const [, sourceUri, lineText] = location
+          try {
+            let source = sourceByUri.get(sourceUri)
+            if (source === undefined) {
+              source = await client.getObjectSource(sourceUri)
+              sourceByUri.set(sourceUri, source)
+            }
+            const lines = source.split(/\r?\n/)
+            const line = Number(lineText)
+            if (line > lines.length || line < 1) continue
+            const start = Math.max(0, line - 3)
+            const end = Math.min(lines.length, line + 2)
+            excerpts.set(ref, {
+              sourceUri,
+              start: start + 1,
+              end,
+              text: lines.slice(start, end).join("\n")
+            })
+          } catch {
+            // Reported as unavailable below
+          }
+        }
+      }
+      const displayedSnippets = (entry: any, sourceOnly = false): any[] =>
+        (entry.snippets ?? [])
+          .filter(
+            (snippet: any) =>
+              !sourceOnly || (typeof snippet.content === "string" && snippet.content.trim())
+          )
+          .slice(0, sourceOnly ? undefined : maxDisplayedSnippets)
+          .filter((snippet: any) => snippet.uri && snippet.uri.start)
+      const snippetLine = (snippet: any) =>
+        `   Line ${snippet.uri.start.line}: ${snippet.content || snippet.matches || "No content"}\n`
+      const snippetLines = (entry: any, sourceOnly = false): string[] =>
+        displayedSnippets(entry, sourceOnly).map(snippetLine)
+
+      const snippetText = () => {
+        const snippets = new Map<any, UsageSnippet[]>()
+        for (const ref of sourceReferences) {
+          const entry = sourceSnippets.find(s => s.objectIdentifier === ref.objectIdentifier)
+          const text =
+            entry &&
+            displayedSnippets(entry, true).map((snippet: any) => ({
+              line: snippet.uri.start.line,
+              text: snippetLine(snippet).trim()
+            }))
+          if (text?.length) snippets.set(ref, text)
+        }
+        for (const [ref, excerpt] of excerpts)
+          if (excerpt.text.trim())
+            snippets.set(ref, [{ text: `Lines ${excerpt.start}-${excerpt.end}:\n${excerpt.text}` }])
+        return snippets
+      }
+
+      const ranked = await rankUsageReferences(
+        pageRefs,
+        snippetText,
+        { name: objectName, type: objectType, searchTerm: actualKeyword || searchTerm },
+        includeSnippets ? intent?.trim() : undefined,
+        token
+      )
+      const paginatedRefs = ranked.references
 
       let resultText = `ABAP Where-Used Analysis\n`
       resultText += `Object: ${objectName}${objectType ? ` (${objectType})` : ""}\n`
@@ -377,6 +471,7 @@ export class ABAPWhereUsedTool implements vscode.LanguageModelTool<IWhereUsedPar
       }
 
       resultText += `System: ${actualConnectionId}\n\n`
+      if (ranked.note) resultText += `${ranked.note}\n\n`
 
       // Show filtering and pagination info
       if (filter || startIndex > 0) {
@@ -394,7 +489,7 @@ export class ABAPWhereUsedTool implements vscode.LanguageModelTool<IWhereUsedPar
         }
 
         if (startIndex > 0 || filteredRefs.length > maxResults) {
-          resultText += `• Showing: ${startIndex + 1} to ${Math.min(startIndex + paginatedRefs.length, filteredRefs.length)} (${paginatedRefs.length} results)\n`
+          resultText += `• Showing: ${startIndex + 1} to ${Math.min(startIndex + pageRefs.length, filteredRefs.length)} (${paginatedRefs.length} results)\n`
           if (startIndex + maxResults < filteredRefs.length) {
             const remaining = filteredRefs.length - (startIndex + maxResults)
             resultText += `• Remaining: ${remaining} (use startIndex=${startIndex + maxResults} for next batch)\n`
@@ -413,8 +508,7 @@ export class ABAPWhereUsedTool implements vscode.LanguageModelTool<IWhereUsedPar
       // Group references by object
       const groups = new Map<string, any[]>()
       for (const ref of paginatedRefs) {
-        const rparts = ref.objectIdentifier.split(";")
-        const fullName = rparts[1]
+        const fullName = ref.fullName
         if (!groups.has(fullName)) {
           groups.set(fullName, [])
         }
@@ -460,30 +554,44 @@ export class ABAPWhereUsedTool implements vscode.LanguageModelTool<IWhereUsedPar
         resultText += `   • Or use the URI with abapfs_get_object_by_uri to inspect metadata\n\n`
       }
 
-      // Get usage snippets if requested - Copilot controls this via includeSnippets parameter
+      // Show usage snippets if requested - Copilot controls this via includeSnippets parameter
       if (includeSnippets) {
-        try {
+        const shown = new Set(paginatedRefs)
+        const shownSourceReferences = sourceReferences.filter(ref => shown.has(ref))
+        if (shownSourceReferences.length) {
           resultText += `\nUsage Snippets:\n`
-
-          const snippets = await client.statelessClone.usageReferenceSnippets(paginatedRefs)
-
-          let snippetIndex = 1
-          for (const s of snippets) {
-            if (s.snippets && s.snippets.length > 0) {
-              resultText += `${snippetIndex}. ${s.objectIdentifier}\n`
-
-              for (const snippet of s.snippets.slice(0, 3)) {
-                // Max 3 snippets per object
-                if (snippet.uri && snippet.uri.start) {
-                  resultText += `   Line ${snippet.uri.start.line}: ${snippet.content || snippet.matches || "No content"}\n`
-                }
+          if (snippetError) {
+            resultText += `\nCould not retrieve usage snippets: ${snippetError}\n`
+          } else {
+            const shownReferences = new Map(
+              shownSourceReferences.map(ref => [ref.objectIdentifier, ref])
+            )
+            let snippetIndex = 1
+            for (const s of sourceSnippets) {
+              const reference = shownReferences.get(s.objectIdentifier)
+              if (!reference) continue
+              if (s.snippets && s.snippets.length > 0) {
+                resultText += `${snippetIndex}. ${s.objectIdentifier}\n`
+                const order = ranked.snippetOrder?.get(reference)
+                const lines = snippetLines(s, !!order)
+                resultText += (
+                  order ? order.slice(0, maxDisplayedSnippets).map(index => lines[index]) : lines
+                ).join("")
+                resultText += `\n`
+                snippetIndex++
               }
-              resultText += `\n`
-              snippetIndex++
             }
           }
-        } catch (snippetError) {
-          resultText += `\nCould not retrieve usage snippets: ${snippetError}\n`
+        }
+        for (const ref of paginatedRefs.filter(ref => !sourceReferences.includes(ref))) {
+          const excerpt = excerpts.get(ref)
+          if (!excerpt) {
+            resultText += `\nNo source snippet available for ${ref.fullName}.\n`
+            continue
+          }
+          resultText += `\nUsage Snippet: ${ref.fullName} (${excerpt.sourceUri})\n`
+          resultText += `   Lines ${excerpt.start}-${excerpt.end}:\n`
+          resultText += `${excerpt.text}\n`
         }
       }
 

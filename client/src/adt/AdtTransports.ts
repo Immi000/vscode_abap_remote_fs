@@ -1,9 +1,9 @@
-import { ProgressLocation, CancellationToken, Uri } from "vscode"
+import { ProgressLocation, type CancellationToken, Uri } from "vscode"
 import { funWindow as window } from "../services/funMessenger"
-import { ADTClient, TransportInfo } from "abap-adt-api"
+import { ADTClient, type TransportInfo } from "abap-adt-api"
 import { fieldOrder, withp } from "../lib"
-import { TransportValidator } from "../api"
-import { uriRoot, getClient } from "./conections"
+import { type TransportValidator } from "../api"
+import { uriRoot, getOrCreateClient } from "./conections"
 import { isAbapStat, isAbapFolder } from "abapfs"
 
 export interface TransportSelection {
@@ -58,7 +58,20 @@ export async function selectTransport(
   current: string | TransportStatus = "",
   transportLayer = ""
 ): Promise<TransportSelection> {
-  const ti = await client.transportInfo(objContentPath, devClass, forCreation ? "I" : "")
+  let ti: TransportInfo
+  try {
+    ti = await client.transportInfo(objContentPath, devClass, forCreation ? "I" : "")
+  } catch {
+    if (devClass.trim().toUpperCase() === "$TMP") return trSel("")
+
+    const transport = await window.showInputBox({
+      prompt: "TR check failed. Enter TR (blank if local)",
+      placeHolder: "TR number",
+      ignoreFocusOut: true
+    })
+    if (transport === undefined) return trSel("", true)
+    return trSel(transport.trim())
+  }
   // if I have a lock return the locking transport
   // will probably be a task but should be fine
 
@@ -68,7 +81,7 @@ export async function selectTransport(
   const curtr = current && ti.TRANSPORTS.find(t => t.TRKORR === current)
   if (curtr) return trSel(curtr.TRKORR)
   // if local, return an empty value
-  if (ti.DLVUNIT === "LOCAL") return trSel("")
+  if (ti.DLVUNIT === "LOCAL" || ti.RECORDING === "") return trSel("")
 
   let selection = await selectOrCreate(ti, objContentPath, client, transportLayer)
   if (!selection.cancelled)
@@ -117,7 +130,21 @@ export async function pickTransportProgrammatically(
   devClass: string,
   transportLayer = ""
 ): Promise<TransportSelection> {
-  const info = await client.transportInfo(objContentPath, devClass, "I")
+  let info: TransportInfo
+  try {
+    info = await client.transportInfo(objContentPath, devClass, "I")
+  } catch (error) {
+    if (devClass.trim().toUpperCase() === "$TMP") return trSel("")
+
+    if (request.type === "existing") {
+      const number = request.number?.trim()
+      if (number) return trSel(number)
+      throw new TransportPickerError(
+        "transportRequest.type='existing' requires 'number' (transport request ID)"
+      )
+    }
+    throw error
+  }
   if (info.DLVUNIT === "LOCAL") return trSel("")
 
   const lockedTr = info.LOCKS?.HEADER.TRKORR
@@ -168,6 +195,57 @@ export async function pickTransportProgrammatically(
 
   throw new TransportPickerError(
     `Unknown transportRequest.type: ${(request as any).type}. Must be 'new' or 'existing'.`
+  )
+}
+
+/**
+ * Resolves an explicit transport choice for an existing-object source write.
+ * This path is non-interactive: it never opens a picker or silently substitutes
+ * another request.
+ */
+export async function pickTransportForExistingObjectWrite(
+  client: ADTClient,
+  request: ProgrammaticTransportRequest,
+  objContentPath: string,
+  devClass = "",
+  transportLayer = ""
+): Promise<TransportSelection> {
+  const info = await client.transportInfo(objContentPath, devClass, "")
+  if (info.DLVUNIT === "LOCAL") return trSel("")
+
+  const lockedTr = info.LOCKS?.HEADER.TRKORR
+  if (request.type === "existing") {
+    const number = request.number?.trim().toUpperCase()
+    if (!number)
+      throw new TransportPickerError("transportChoice.type='existing' requires a request number")
+    if (lockedTr && lockedTr !== number)
+      throw new TransportPickerError(
+        `Cannot use transport ${number}: the object is already locked to ${lockedTr}`
+      )
+    if (lockedTr === number) return trSel(number)
+    if (!info.TRANSPORTS.some(transport => transport.TRKORR === number)) {
+      const available = info.TRANSPORTS.map(transport => transport.TRKORR).join(", ") || "none"
+      throw new TransportPickerError(
+        `Transport ${number} is not currently modifiable for this object. Available: ${available}`
+      )
+    }
+    return trSel(number)
+  }
+
+  const description = request.description?.trim()
+  if (!description)
+    throw new TransportPickerError("transportChoice.type='new' requires a request description")
+  if (lockedTr)
+    throw new TransportPickerError(
+      `Cannot create a new transport: the object is already locked to ${lockedTr}`
+    )
+  return trSel(
+    await client.createTransport(
+      objContentPath,
+      description,
+      info.DEVCLASS || devClass,
+      transportLayer
+    )
   )
 }
 
@@ -254,8 +332,9 @@ export const selectTransportIfNeeded = async (uri: Uri) => {
       return trSel("")
     case TransportStatus.REQUIRED:
       const { transport } = status
+      if (transport) return trSel(transport)
       const path = isAbapFolder(file) ? file.object.path : file.object.contentsPath()
-      const client = getClient(uri.authority)
+      const client = await getOrCreateClient(uri.authority)
       const trsel = await selectTransport(path, "", client, false, transport)
       if (trsel.cancelled) throw new Error("Transport required")
       return trsel

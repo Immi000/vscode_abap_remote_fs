@@ -1,21 +1,26 @@
 import {
-  CancellationToken,
-  QuickPickItem,
-  Webview,
-  WebviewView,
-  WebviewViewProvider,
-  WebviewViewResolveContext,
+  type CancellationToken,
+  type QuickPickItem,
+  type Webview,
+  type WebviewView,
+  type WebviewViewProvider,
+  type WebviewViewResolveContext,
   window,
   workspace
 } from "vscode"
 import { connectedRoots } from "../config"
 import { MySearchResult } from "../adt/operations/AdtObjectFinder"
-import { getClient } from "../adt/conections"
+import { getOrCreateClient } from "../adt/conections"
 import { currentUri, openObject } from "../commands/commands"
 import { caughtToString } from "../lib"
 import { context } from "../extension"
 import { OBJECT_TYPE_FILTER_OPTIONS, getObjectTypeLabel } from "./objectTypeLabels"
-import { RecentObject, addRecent, clearRecent, getRecent } from "../adt/operations/recentObjects"
+import {
+  type RecentObject,
+  addRecent,
+  clearRecent,
+  getRecent
+} from "../adt/operations/recentObjects"
 
 /** Shape sent to the webview — display strings plus canonical data for storage. */
 type SearchResultMessage = {
@@ -755,9 +760,10 @@ async function searchObjects(
   query: string,
   typeFilter: string[]
 ): Promise<MySearchResult[]> {
-  const raw = await getClient(connectionId).searchObject(query.toUpperCase() + "*", "")
+  const client = await getOrCreateClient(connectionId)
+  const raw = await client.searchObject(query.toUpperCase() + "*", "")
   const filtered =
     typeFilter.length > 0 ? raw.filter(result => typeFilter.includes(result["adtcore:type"])) : raw
 
-  return MySearchResult.createResults(filtered, getClient(connectionId))
+  return MySearchResult.createResults(filtered, client)
 }

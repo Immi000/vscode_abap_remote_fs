@@ -1,6 +1,6 @@
 import { isRight } from "fp-ts/lib/Either"
 import {
-  TreeDataProvider,
+  type TreeDataProvider,
   TreeItem,
   workspace,
   EventEmitter,
@@ -10,8 +10,8 @@ import {
   env,
   Uri
 } from "vscode"
-import { GitRepo, ADTClient, objectPath } from "abap-adt-api"
-import { v1 } from "uuid"
+import { type GitRepo, ADTClient, objectPath } from "abap-adt-api"
+import { randomUUID } from "node:crypto"
 import { command, AbapFsCommands } from "../commands"
 import { PACKAGE } from "../adt/operations/AdtObjectCreator"
 import { assertWriteAllowed, packageTarget } from "../services/writePolicy"
@@ -27,7 +27,7 @@ import { funWindow as window } from "../services/funMessenger"
 import { quickPick } from "../lib"
 import { addRepo, repoCredentials } from "../scm/abapGit"
 import { isNone, none, isSome } from "fp-ts/lib/Option"
-import { getClient, ADTSCHEME, getOrCreateClient } from "../adt/conections"
+import { ADTSCHEME, getOrCreateClient } from "../adt/conections"
 import { AdtObjectFinder, createUri } from "../adt/operations/AdtObjectFinder"
 import { packageUri } from "../adt/packageUri"
 
@@ -66,11 +66,11 @@ class AbapGit {
     return client.gitUnlinkRepo(repo.key)
   }
   private async getServerItem(connId: string) {
-    const repos = await getClient(connId).gitRepos()
+    const repos = await (await getOrCreateClient(connId)).gitRepos()
     const item: ServerItem = {
       tag: "server",
       connId,
-      id: v1(),
+      id: randomUUID(),
       contextValue: "system",
       collapsibleState: TreeItemCollapsibleState.Expanded,
       label: connId,
@@ -83,7 +83,7 @@ class AbapGit {
     return {
       tag: "nogit",
       connId,
-      id: v1(),
+      id: randomUUID(),
       label: `${connId} ADT plugin not installed`,
       description: `click to open ${uri}`,
       tooltip: `click to open ${uri}`,
@@ -102,7 +102,7 @@ class AbapGit {
     return {
       tag: "repo",
       repo,
-      id: v1(),
+      id: randomUUID(),
       label: repo.sapPackage,
       contextValue,
       description: repo.url,
@@ -115,9 +115,9 @@ class AbapGit {
     const folders = (workspace.workspaceFolders || []).filter(f => f.uri.scheme === ADTSCHEME)
     for (const f of folders) {
       const connId = f.uri.authority
-      await getOrCreateClient(connId)
       try {
-        if (await getClient(connId).featureDetails("abapGit Repositories"))
+        const client = await getOrCreateClient(connId)
+        if (await client.featureDetails("abapGit Repositories"))
           servers.push(await this.getServerItem(connId))
         else nogits.push(this.getNoGitItem(connId))
       } catch (error) {
@@ -175,7 +175,7 @@ class AbapGitProvider implements TreeDataProvider<TreeItem> {
   private async reveal(repoItem: AbapGitItem) {
     const pkg = repoItem.repo.sapPackage
     const server = this.repoServer(repoItem)
-    const candidates = await getClient(server.connId).searchObject(pkg, "DEVC")
+    const candidates = await (await getOrCreateClient(server.connId)).searchObject(pkg, "DEVC")
     const found = candidates.find(c => c["adtcore:name"] === pkg)
     if (!found) return
 
@@ -197,7 +197,7 @@ class AbapGitProvider implements TreeDataProvider<TreeItem> {
     if (!(await confirmPull(repoItem.repo.sapPackage))) return
     const connId = this.repoServer(repoItem).connId
     await assertWriteAllowed(packageTarget(connId, repoItem.repo.sapPackage), "write")
-    const client = getClient(connId)
+    const client = await getOrCreateClient(connId)
 
     const uri = await packageUri(client, repoItem.repo.sapPackage)
     const transport = await selectTransport(uri, repoItem.repo.sapPackage, client)
@@ -231,7 +231,7 @@ class AbapGitProvider implements TreeDataProvider<TreeItem> {
     )
     if (answer !== confirm) return
     const server = this.repoServer(repoItem)
-    await this.git.unlink(repoItem.repo, getClient(server.connId))
+    await this.git.unlink(repoItem.repo, await getOrCreateClient(server.connId))
     await this.refresh()
   }
 
@@ -318,7 +318,7 @@ class AbapGitProvider implements TreeDataProvider<TreeItem> {
       })
       if (!repoUrl) return
 
-      const client = getClient(item.connId)
+      const client = await getOrCreateClient(item.connId)
 
       const repoaccess = await this.getRemoteInfo(repoUrl, client)
 

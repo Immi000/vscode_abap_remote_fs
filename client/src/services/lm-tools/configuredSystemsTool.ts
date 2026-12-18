@@ -124,8 +124,7 @@ function configuredSystems(packageJSON: unknown, connectionId?: string) {
     if (isRedactedSetting(path)) continue
     const settingKey = `remote.${selectedSystem.name}.${path}`
     const settingInspection = config.inspect<unknown>(settingKey) as
-      | ConfigurationInspection
-      | undefined
+      ConfigurationInspection | undefined
     const isConfigured = settingInspection?.globalValue !== undefined
     const value = isConfigured ? settingInspection.globalValue : getSchemaValue(schema, path)
     if (value === undefined) continue
@@ -166,10 +165,22 @@ export class ConfiguredSystemsTool implements vscode.LanguageModelTool<IConfigur
   constructor(private readonly packageJSON?: unknown) {}
 
   async prepareInvocation(
-    _options: vscode.LanguageModelToolInvocationPrepareOptions<IConfiguredSystemsParameters>,
+    options: vscode.LanguageModelToolInvocationPrepareOptions<IConfiguredSystemsParameters>,
     _token: vscode.CancellationToken
   ) {
-    return { invocationMessage: "Getting configured SAP system settings..." }
+    const connectionId = options.input?.connectionId
+    const confirmationMessages = {
+      title: "Get Configured SAP Systems",
+      message: new vscode.MarkdownString(
+        connectionId
+          ? `Get settings for configured SAP system: \`${connectionId}\``
+          : "List configured SAP systems"
+      )
+    }
+    return {
+      invocationMessage: "Getting configured SAP system settings...",
+      confirmationMessages
+    }
   }
 
   async invoke(

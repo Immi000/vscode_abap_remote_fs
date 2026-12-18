@@ -21,6 +21,42 @@ The Connection Manager is a visual interface for adding, editing, and organizing
 | **SAP GUI** | Server, system number, router string, message server, GUI type (Desktop / Embedded WebGUI / Browser) |
 | **OAuth** | Client ID, secret, login URL |
 | **Advanced** | ATC approver, ATC check variant, max debug threads, diff formatter |
+| **Classification** | Landscape, client type (both optional free text) |
+
+Kerberos/SPNEGO uses upstream native prebuilds bundled in the extension. Supported targets are
+Windows x64, macOS x64 and arm64, and Linux glibc 2.28 or later on x64, arm64, and s390x.
+Kerberos/SPNEGO is not supported in native Windows ARM64 VS Code, on Linux musl/Alpine, or on
+other targets without a prebuild. This does not block extension activation or other login methods.
+On Windows on Arm, x64 VS Code under emulation uses the Windows x64 prebuild. Linux and macOS
+prebuilds require compatible system GSSAPI libraries and valid OS Kerberos credentials.
+
+## Classifying Systems (Landscape and Client Type)
+
+Two optional free-text fields describe what a system is for:
+
+- **Landscape** — the landscape the system belongs to, e.g. `S4 Finance`. Systems that share a landscape value belong together.
+- **Client Type** — the role of the system or client, e.g. `Configuration`, `Development`, `Unit Test`, `QA`, `Pre-Prod`, `Production`.
+
+The values are stored with the connection in `abapfs.remote`, and are also available as columns in the connection list:
+
+```json
+"abapfs.remote": {
+  "dev100": { "landscape": "S4 Finance", "clientType": "Development" },
+  "ut200": { "landscape": "S4 Finance", "clientType": "Unit Test" }
+}
+```
+
+The *Get Configured SAP Systems* tool reports these values for a connection, so AI assistants can read them. The tool does not explain what they mean, and ABAP FS does not act on them itself. If you want an assistant to use them (for example, to create unit tests only in the `Unit Test` client), say so in your own skill or instructions file.
+
+## Self-Signed Certificates in VS Code
+
+If a connection fails after enabling **Allow self-signed certificates**, try setting VS Code's `http.proxySupport` setting to `fallback`:
+
+```json
+"http.proxySupport": "fallback"
+```
+
+Open **Preferences: Open User Settings (JSON)** from the Command Palette to add the setting. In some recent VS Code versions, the built-in HTTPS handling can ignore the certificate option used by ABAP FS. This workaround was reported to resolve that behavior. It may affect proxy handling, so restore the previous value if you rely on VS Code's proxy configuration and it causes problems.
 
 ## Import / Export
 

@@ -1,14 +1,21 @@
-import { CommLogTogglePayload, Methods } from "vscode-abap-remote-fs-sharedapi"
+import { type CommLogTogglePayload, Methods } from "vscode-abap-remote-fs-sharedapi"
 import {
   TextDocuments,
-  InitializeParams,
+  type InitializeParams,
   DidChangeConfigurationNotification,
   CompletionItem,
   CodeActionKind,
-  InitializeResult,
+  type InitializeResult,
   TextDocumentSyncKind
 } from "vscode-languageserver"
-import { connection, log, setCommLogActive } from "./clientManager"
+import {
+  browserSsoLoginCompleted,
+  clientKeyFromUrl,
+  connection,
+  connectionFolderChanged,
+  log,
+  setCommLogActive
+} from "./clientManager"
 import { syntaxCheck } from "./syntaxcheck"
 import { completion, completionResolve, signatureHelp } from "./completion"
 import { findDefinition, findReferences, cancelSearch } from "./references"
@@ -84,6 +91,11 @@ connection.onInitialized(() => {
   if (hasWorkspaceFolderCapability) {
     connection.workspace.onDidChangeWorkspaceFolders(event => {
       log("Workspace folder change event received.")
+      // Folder changes also define connection lifetime: removed folders invalidate pending work,
+      // while newly added folders allow that connection to initialize again.
+      const connectionIds = (folders: { uri: string }[]) =>
+        folders.flatMap(folder => clientKeyFromUrl(folder.uri) || [])
+      connectionFolderChanged(connectionIds(event.added), connectionIds(event.removed))
     })
   }
 })
@@ -136,13 +148,17 @@ documents.onDidSave(e => {
 connection.onCodeAction(codeActionHandler)
 connection.onRenameRequest(renameHandler)
 // custom APIs exposed to the client
-connection.onRequest(Methods.cancelSearch, cancelSearch)
+connection.onRequest(Methods.cancelSearch, async () => {
+  await cancelSearch()
+})
 connection.onRequest(Methods.updateMainProgram, updateInclude)
 connection.onRequest(Methods.triggerSyntaxCheck, (uri: string) => {
   const doc = documents.get(uri)
   if (doc) syntaxCheck(doc)
 })
 connection.onNotification(Methods.commLogToggle, setCommLogActive)
+// Resume a Browser SSO client that was deliberately left blocked after login failed or was cancelled.
+connection.onNotification(Methods.browserSsoLogin, browserSsoLoginCompleted)
 
 documents.listen(connection)
 connection.listen()

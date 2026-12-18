@@ -71,7 +71,7 @@
 import * as fs from "fs/promises"
 import * as path from "path"
 import { parseFrontmatter } from "./frontmatter"
-import { buildFixture, FixtureSpec } from "./fixture-builder"
+import { buildFixture, type FixtureSpec } from "./fixture-builder"
 
 export type DataRequirementSource = "sql" | "static" | "user" | "generated" | "seeded"
 
@@ -197,7 +197,7 @@ export async function resolveTestData(
       continue
     }
 
-    if ((req.expect === "file" || req.source === "generated") && value) {
+    if (req.expect === "file" || req.source === "generated") {
       const fileError = await checkFileResolvable(value)
       if (fileError) {
         missing.push(`${req.key} (${req.description}) — ${fileError}`)
@@ -466,7 +466,8 @@ async function walkForFile(dir: string, target: string): Promise<string | null> 
     }
     if (stat.isDirectory()) {
       // Skip Playwright's own output folders — no test data lives there
-      if (e === "test-results" || e === ".playwright-artifacts") continue
+      if (e === "test-results" || e === ".playwright-artifacts" || e === ".playwright-runs")
+        continue
       const hit = await walkForFile(p, target)
       if (hit) return hit
     } else if (e === target) {

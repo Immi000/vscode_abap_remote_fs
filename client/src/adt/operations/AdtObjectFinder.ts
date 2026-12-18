@@ -1,29 +1,37 @@
 import { PACKAGE } from "./AdtObjectCreator"
 import {
   ADTClient,
-  CreatableTypeIds,
-  FragmentLocation,
-  ObjectType,
-  SearchResult,
-  UriParts
+  type CreatableTypeIds,
+  type FragmentLocation,
+  type ObjectType,
+  type SearchResult,
+  type UriParts
 } from "abap-adt-api"
-import { QuickPickItem, workspace, commands, Uri, FileStat, Range, ThemeIcon } from "vscode"
+import {
+  type QuickPickItem,
+  workspace,
+  commands,
+  Uri,
+  type FileStat,
+  Range,
+  ThemeIcon
+} from "vscode"
 
 import { splitAdtUri, vscPosition, log, caughtToString, promCache } from "../../lib"
-import { getClient, getRoot, uriRoot } from "../conections"
+import { getOrCreateClient, getOrCreateRoot, uriRoot } from "../conections"
 import {
-  PathItem,
+  type PathItem,
   isFolder,
   isAbapFolder,
   isAbapFile,
   isAbapStat,
   Root,
   AbapFile,
-  AbapStat
+  type AbapStat
 } from "abapfs"
 import { context } from "../../extension"
 import { funWindow as window } from "../../services/funMessenger"
-import { getRecent, addRecent, clearRecent, RecentObject } from "./recentObjects"
+import { getRecent, addRecent, clearRecent, type RecentObject } from "./recentObjects"
 import { getObjectTypeLabel } from "../../views/objectTypeLabels"
 
 interface AdtSearchResult {
@@ -113,7 +121,8 @@ export class AdtObjectFinder {
   private fragCache = promCache<FragmentLocation>()
 
   public async vscodeUriWithFile(uri: string, main = true) {
-    const { path, file } = (await getRoot(this.connId).findByAdtUri(uri, main)) || {}
+    const { path, file } =
+      (await (await getOrCreateRoot(this.connId)).findByAdtUri(uri, main)) || {}
     if (!path) throw new Error(`can't find an URL for ${uri}`)
     const url = createUri(this.connId, path).toString()
     return { uri: url, file }
@@ -137,7 +146,8 @@ export class AdtObjectFinder {
     const u = splitAdtUri(uri)
     const rval = { uri: "", start: u.start, file: undefined as AbapFile | undefined }
     if (u.type && u.name) {
-      const getFrag = () => getClient(this.connId).fragmentMappings(u.path, u.type!, u.name!)
+      const getFrag = async () =>
+        (await getOrCreateClient(this.connId)).fragmentMappings(u.path, u.type!, u.name!)
       const frag = await this.fragCache(`${u.path}_${u.type}_${u.name}`, getFrag, !useFragCache)
       const uf = await this.vscodeUriWithFile(frag.uri)
       rval.uri = uf.uri
@@ -488,7 +498,7 @@ export class AdtObjectFinder {
       const searchParent = async (e: string) => {
         qp.items =
           e.length >= 2
-            ? await this.search(e, getClient(this.connId), objType, typeFilter)
+            ? await this.search(e, await getOrCreateClient(this.connId), objType, typeFilter)
             : initialItems
       }
 
@@ -555,7 +565,9 @@ export function createUri(connId: string, path: string, query: string = "") {
 }
 
 export async function findAbapObject(uri: Uri) {
-  const file = await uriRoot(uri).getNodeAsync(uri.path)
+  if (uri.scheme !== "adt") throw new Error("Not an ABAP object")
+  const root = await getOrCreateRoot(uri.authority)
+  const file = await root.getNodeAsync(uri.path)
   if (isAbapStat(file)) return file.object
   throw new Error("Not an ABAP object")
 }

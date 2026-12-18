@@ -3,7 +3,7 @@ import { FavouritesProvider } from "./views/favourites"
 import { atcProvider, registerSCIDecorator } from "./views/abaptestcockpit"
 import { FsProvider } from "./fs/FsProvider"
 import { AbapFileDecorationProvider } from "./fs/AbapFileDecorationProvider"
-import { workspace, ExtensionContext, languages, commands } from "vscode"
+import { workspace, type ExtensionContext, languages, commands } from "vscode"
 import {
   activeTextEditorChangedListener,
   documentChangedListener,
@@ -18,8 +18,14 @@ import { ClassHierarchyLensProvider } from "./adt/classhierarchy"
 import { abapGitProvider } from "./views/abapgit"
 import { loadTokens, clearTokens } from "./oauth"
 import { registerAbapGit } from "./scm/abapGit"
-import { AbapFsApi, api } from "./api"
-import { ADTSCHEME, disconnect, hasLocks } from "./adt/conections"
+import { type AbapFsApi, api } from "./api"
+import {
+  ADTSCHEME,
+  clearConnectionFailure,
+  disconnect,
+  disconnectConnection,
+  hasLocks
+} from "./adt/conections"
 import { MessagesProvider } from "./editors/messages"
 import { IncludeProvider } from "./adt/includes"
 import { registerCommands } from "./commands/register"
@@ -48,10 +54,10 @@ import { SapSystemValidator } from "./services/sapSystemValidator"
 import { listAdtFeedsCommand } from "./commands/listAdtFeeds"
 import { validateSubagentsOnStartup } from "./services/lm-tools/subagentConfigTool"
 import { initializeMcpServer, startMcpServerCommand } from "./services/mcpServer"
-import { registerChatTools } from "./adt/ai/tools"
 import { initializeEnhancementDecorations } from "./views/enhancementDecorations"
 import { initializeBlameGutter } from "./views/blameGutter"
 import { clearSystemInfoCache } from "./services/sapSystemInfo"
+import { copilotLogger } from "./services/abapCopilotLogger"
 import { HeartbeatWatchlist } from "./services/heartbeat/heartbeatWatchlist"
 import { RapGeneratorPanel } from "./views/rapGenerator/rapGeneratorView"
 import { visualizeDependencyGraph } from "./services/dependencyGraph"
@@ -65,6 +71,8 @@ import { ObjectSearchViewProvider } from "./views/objectSearchView"
 import { funWindow as window } from "./services/funMessenger"
 import { initializeReviewPrompt } from "./services/reviewPrompt"
 import { registerBdefType } from "./adt/operations/BdefCreator"
+import { registerDecisionModels } from "./services/systemOne/register"
+import { registerAcpFeature } from "./services/acp/activation"
 
 // Import commands to ensure @command decorators are executed
 import "./commands"
@@ -74,19 +82,31 @@ export let context: ExtensionContext
 // Feed polling service instance (module-level for deactivation)
 let feedPollingServiceInstance: FeedPollingService | undefined
 
-function checkPasswordsInSettings() {
+const PASSWORD_WARNING_DISMISSED = "abapfs.passwordWarningDismissed"
+
+function checkPasswordsInSettings(ctx: ExtensionContext) {
+  if (ctx.globalState.get<boolean>(PASSWORD_WARNING_DISMISSED)) return
+
   setTimeout(
     () => {
+      if (ctx.globalState.get<boolean>(PASSWORD_WARNING_DISMISSED)) return
       const remotes = workspace.getConfiguration("abapfs")?.get<Record<string, any>>("remote")
       if (!remotes) return
       const systemsWithPasswords = Object.entries(remotes)
         .filter(([_, cfg]) => typeof cfg?.password === "string" && cfg.password.trim().length > 0)
         .map(([name]) => name)
       if (systemsWithPasswords.length > 0) {
-        window.showWarningMessage(
-          `Security risk: ${systemsWithPasswords.length} SAP connection(s) have passwords stored in plain text settings (${systemsWithPasswords.join(", ")}). ` +
-            `Remove them from your settings JSON — ABAP FS will prompt for your password securely when connecting.`
-        )
+        void window
+          .showWarningMessage(
+            `Security risk: ${systemsWithPasswords.length} SAP connection(s) have passwords stored in plain text settings (${systemsWithPasswords.join(", ")}). ` +
+              `Remove them from your settings JSON — ABAP FS will prompt for your password securely when connecting.`,
+            "I understand - never warn again"
+          )
+          .then(choice => {
+            if (choice === "I understand - never warn again") {
+              return ctx.globalState.update(PASSWORD_WARNING_DISMISSED, true)
+            }
+          })
       }
     },
     10 * 60 * 1000
@@ -129,7 +149,7 @@ export async function activate(ctx: ExtensionContext): Promise<AbapFsApi> {
   new PasswordVault(ctx)
   loadTokens()
   clearTokens()
-  checkPasswordsInSettings()
+  checkPasswordsInSettings(ctx)
   const sub = context.subscriptions
 
   // 🧠 ABAP Intelligence Integration - Start
@@ -156,7 +176,6 @@ export async function activate(ctx: ExtensionContext): Promise<AbapFsApi> {
     // Register List ADT Feeds command
     context.subscriptions.push(commands.registerCommand("abapfs.listAdtFeeds", listAdtFeedsCommand))
 
-    const { copilotLogger } = require("./services/abapCopilotLogger")
     copilotLogger.info(
       "Extension",
       "ABAP FS logging initialized - Ready to document your debugging adventures 🗺️"
@@ -187,6 +206,9 @@ export async function activate(ctx: ExtensionContext): Promise<AbapFsApi> {
 
     // Initialize SAP Data Workbook (.sapwb)
     registerAbapNotebooks(context)
+
+    // Register the optional Jev and Laya playgrounds.
+    registerDecisionModels(context)
 
     sub.push(
       commands.registerCommand("abapfs.startMcpServer", () => startMcpServerCommand(context))
@@ -345,11 +367,24 @@ export async function activate(ctx: ExtensionContext): Promise<AbapFsApi> {
     !(workspace.workspaceFolders?.some(f => f.uri.scheme === ADTSCHEME) ?? false)
   )
   sub.push(
-    workspace.onDidChangeWorkspaceFolders(() => {
+    workspace.onDidChangeWorkspaceFolders(event => {
       setContext(
         "abapfs:noSapConnected",
         !(workspace.workspaceFolders?.some(f => f.uri.scheme === ADTSCHEME) ?? false)
       )
+      // A removed workspace folder owns a live SAP connection, so release that connection without
+      // disturbing other mounted systems.
+      for (const folder of event.removed.filter(f => f.uri.scheme === ADTSCHEME)) {
+        void disconnectConnection(folder.uri.authority).catch(error =>
+          log(`[disconnect] Failed to clean up ${folder.uri.authority}: ${error}`)
+        )
+      }
+      // Re-adding a folder is an explicit reconnect and clears the retry gate set by removal.
+      for (const folder of event.added.filter(f => f.uri.scheme === ADTSCHEME)) {
+        void clearConnectionFailure(folder.uri.authority).catch(error =>
+          log(`[connect] Failed to restore ${folder.uri.authority}: ${error}`)
+        )
+      }
     })
   )
   restoreLocks()
@@ -410,7 +445,12 @@ export async function activate(ctx: ExtensionContext): Promise<AbapFsApi> {
   } catch (error) {
     log(`⚠️ Blame gutter initialization failed: ${error}`)
   }
-  registerChatTools(context)
+
+  try {
+    registerAcpFeature(context)
+  } catch (error) {
+    log(`⚠️ ACP agent chat failed to start: ${error}`)
+  }
 
   // Walkthrough helper: open Copilot chat with a pre-filled query
   sub.push(
@@ -460,7 +500,7 @@ export async function activate(ctx: ExtensionContext): Promise<AbapFsApi> {
 export async function deactivate() {
   if (hasLocks())
     window.showInformationMessage(
-      "Locks will be dropped now. If the relevant editors are still open they will be restored later"
+      "Locks will be released now. If the relevant editors are still open they will be restored later"
     )
   setContext("abapfs:extensionActive", false)
 
@@ -478,5 +518,5 @@ export async function deactivate() {
     // Ignore - service may not be loaded
   }
 
-  return disconnect()
+  return disconnect([], true)
 }

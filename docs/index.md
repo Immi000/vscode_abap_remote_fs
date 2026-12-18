@@ -20,6 +20,8 @@ This is a high-level summary. See the left navigation for full feature pages.
 |------|-------------|
 | **AI-Powered Development** | 40 tools give Copilot deep SAP awareness — search objects, read code, run tests, explain dumps, all via natural language |
 | **Edit & Activate** | Browse, open, edit, and activate ABAP objects on the live system |
+| **Repository Comparison** | [Discover and compare scoped repositories](repository-comparison/index.md) across two systems, export results, and prepare reviewed assisted-apply plans |
+| **Repository Usage** | [Review evidence of object usage](repository-usage/index.md) from workload, jobs, and dependencies; investigate Unclear objects and export results or issues |
 | **Editor Experience** | Enhanced hover info, custom editors, object properties, and dedicated ABAP views/panels |
 | **Debug** | Full ABAP debugger with breakpoints, variable inspection, stepping, and debug recording |
 | **Test** | Run unit tests, create test classes, generate test documentation |
@@ -44,8 +46,12 @@ This is a high-level summary. See the left navigation for full feature pages.
 
 ## Using a non-GitHub Copilot AI tool?
 
-Works with **Cursor, Claude Code, Windsurf, Claude Desktop**, and any MCP-compatible client.  
+Works with **Cursor, Claude Code, Windsurf, Claude Desktop, IBM Bob, 
+Google Antigravity, Cline, Codex, Kiro**, AND all other
+MCP-compatible clients, which these days is all of them.
 See [MCP Server](mcp-server.md) for setup.
+
+Prefer to chat with Claude Code, Codex, Gemini CLI or another ACP agent inside VS Code? See [Agent Chat (ACP)](agent-chat/index.md) (experimental).
 
 ---
 

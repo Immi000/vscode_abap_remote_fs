@@ -1,31 +1,43 @@
-jest.mock("vscode", () => ({ ProgressLocation: { Notification: 15 } }), { virtual: true })
-jest.mock("../services/funMessenger", () => ({
+vi.mock("vscode", () => ({ ProgressLocation: { Notification: 15 } }))
+vi.mock("../services/funMessenger", () => ({
   funWindow: {
-    showQuickPick: jest.fn(),
-    showInputBox: jest.fn(),
-    showInformationMessage: jest.fn()
+    showQuickPick: vi.fn(),
+    showInputBox: vi.fn(),
+    showInformationMessage: vi.fn()
   }
 }))
-jest.mock("../lib", () => ({
+vi.mock("../lib", () => ({
   fieldOrder: () => () => 0,
-  withp: jest.fn()
+  withp: vi.fn()
 }))
-jest.mock("../api", () => ({}))
-jest.mock("./conections", () => ({
-  uriRoot: jest.fn(),
-  getClient: jest.fn()
+vi.mock("../api", () => ({}))
+vi.mock("./conections", () => ({
+  uriRoot: vi.fn(),
+  getOrCreateClient: vi.fn()
 }))
-jest.mock("abapfs", () => ({
-  isAbapStat: jest.fn(),
-  isAbapFolder: jest.fn()
+vi.mock("abapfs", () => ({
+  isAbapStat: vi.fn(),
+  isAbapFolder: vi.fn()
 }))
 
-import { trSel, TransportStatus, transportValidators } from "./AdtTransports"
+import {
+  trSel,
+  TransportStatus,
+  transportValidators,
+  selectTransport,
+  selectTransportIfNeeded,
+  pickTransportProgrammatically,
+  pickTransportForExistingObjectWrite,
+  TransportPickerError
+} from "./AdtTransports"
+import { getOrCreateClient, uriRoot } from "./conections"
+import { isAbapStat } from "abapfs"
 import { funWindow as window } from "../services/funMessenger"
 import { withp } from "../lib"
+import type { Mocked, Mock } from "vitest"
 
-const mockWindow = window as jest.Mocked<typeof window>
-const mockWithp = withp as jest.Mock
+const mockWindow = window as Mocked<typeof window>
+const mockWithp = withp as Mock
 
 describe("trSel", () => {
   it("creates a transport selection with cancelled=false by default", () => {
@@ -78,7 +90,7 @@ describe("transportValidators array", () => {
   })
 
   it("can have validators pushed in", () => {
-    const validator = jest.fn().mockResolvedValue(true)
+    const validator = vi.fn().mockResolvedValue(true)
     const before = transportValidators.length
     transportValidators.push(validator)
     expect(transportValidators.length).toBe(before + 1)
@@ -89,13 +101,12 @@ describe("transportValidators array", () => {
 
 describe("selectTransport", () => {
   let mockClient: any
-  const { selectTransport } = jest.requireActual("./AdtTransports")
 
   beforeEach(() => {
-    jest.clearAllMocks()
+    vi.clearAllMocks()
     mockClient = {
-      transportInfo: jest.fn(),
-      createTransport: jest.fn()
+      transportInfo: vi.fn(),
+      createTransport: vi.fn()
     }
   })
 
@@ -134,6 +145,7 @@ describe("selectTransport", () => {
     const result = await selectTransport("/path", "DEVC", mockClient)
     expect(result.transport).toBe("")
     expect(result.cancelled).toBe(false)
+    expect(mockWindow.showInputBox).not.toHaveBeenCalled()
   })
 
   it("prompts user for transport selection when no lock/match", async () => {
@@ -194,22 +206,110 @@ describe("selectTransport", () => {
     const result = await selectTransport("/path", "ZDEV", mockClient)
     expect(result.cancelled).toBe(true)
   })
+
+  it("prompts for a request number when transportInfo fails", async () => {
+    mockClient.transportInfo.mockRejectedValue(new Error("CTS endpoint unavailable"))
+    mockWindow.showInputBox.mockResolvedValue(" DEVK900123 " as any)
+
+    const result = await selectTransport("/path", "ZDEV", mockClient)
+
+    expect(result).toEqual({ cancelled: false, transport: "DEVK900123" })
+    expect(mockWindow.showInputBox).toHaveBeenCalledWith(
+      expect.objectContaining({
+        prompt: "TR check failed. Enter TR (blank if local)",
+        ignoreFocusOut: true
+      })
+    )
+    expect(mockWindow.showQuickPick).not.toHaveBeenCalled()
+  })
+
+  it("uses an empty transport when the fallback prompt is submitted blank", async () => {
+    mockClient.transportInfo.mockRejectedValue(new Error("CTS endpoint unavailable"))
+    mockWindow.showInputBox.mockResolvedValue("   " as any)
+
+    const result = await selectTransport("/path", "ZDEV", mockClient)
+
+    expect(result).toEqual({ cancelled: false, transport: "" })
+  })
+
+  it("cancels when the fallback request-number prompt is dismissed", async () => {
+    mockClient.transportInfo.mockRejectedValue(new Error("CTS endpoint unavailable"))
+    mockWindow.showInputBox.mockResolvedValue(undefined)
+
+    const result = await selectTransport("/path", "ZDEV", mockClient)
+
+    expect(result).toEqual({ cancelled: true, transport: "" })
+  })
+
+  it("uses server-reported local status for $TMP when the check succeeds", async () => {
+    mockClient.transportInfo.mockResolvedValue({
+      LOCKS: null,
+      TRANSPORTS: [],
+      DLVUNIT: "LOCAL"
+    })
+
+    const result = await selectTransport("/path", "$TMP", mockClient)
+
+    expect(result).toEqual({ cancelled: false, transport: "" })
+    expect(mockClient.transportInfo).toHaveBeenCalledTimes(1)
+    expect(mockWindow.showInputBox).not.toHaveBeenCalled()
+  })
+
+  it("uses local fallback for $TMP only when transportInfo fails", async () => {
+    mockClient.transportInfo.mockRejectedValue(new Error("CTS endpoint unavailable"))
+
+    const result = await selectTransport("/path", "$TMP", mockClient)
+
+    expect(result).toEqual({ cancelled: false, transport: "" })
+    expect(mockClient.transportInfo).toHaveBeenCalledTimes(1)
+    expect(mockWindow.showInputBox).not.toHaveBeenCalled()
+  })
+})
+
+describe("selectTransportIfNeeded", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it("reuses the transport from the existing lock without a CTS lookup", async () => {
+    const file = { object: { contentsPath: () => "/source/main" } }
+    const root = {
+      getNode: vi.fn().mockReturnValue(file),
+      lockManager: {
+        lockStatus: vi.fn().mockReturnValue({
+          status: "locked",
+          IS_LOCAL: "",
+          CORRNR: "DEVK900123"
+        })
+      }
+    }
+    const client = { transportInfo: vi.fn() }
+    vi.mocked(isAbapStat).mockReturnValue(true)
+    vi.mocked(uriRoot).mockReturnValue(root as any)
+    vi.mocked(getOrCreateClient).mockReturnValue(client as any)
+
+    const result = await selectTransportIfNeeded({
+      path: "/ZPROG.prog.abap",
+      authority: "test"
+    } as any)
+
+    expect(result).toEqual({ cancelled: false, transport: "DEVK900123" })
+    expect(getOrCreateClient).not.toHaveBeenCalled()
+    expect(client.transportInfo).not.toHaveBeenCalled()
+  })
 })
 
 describe("pickTransportProgrammatically", () => {
-  const { pickTransportProgrammatically, TransportPickerError } =
-    jest.requireActual("./AdtTransports")
-
   let mockClient: any
   beforeEach(() => {
-    jest.clearAllMocks()
+    vi.clearAllMocks()
     mockClient = {
-      transportInfo: jest.fn(),
-      createTransport: jest.fn()
+      transportInfo: vi.fn(),
+      createTransport: vi.fn()
     }
   })
 
-  it("returns empty transport for LOCAL package and ignores request", async () => {
+  it("returns empty transport when the server identifies the package as LOCAL", async () => {
     mockClient.transportInfo.mockResolvedValue({
       DLVUNIT: "LOCAL",
       TRANSPORTS: [],
@@ -223,10 +323,59 @@ describe("pickTransportProgrammatically", () => {
       ""
     )
     expect(result).toEqual({ cancelled: false, transport: "" })
+    expect(mockClient.transportInfo).toHaveBeenCalledTimes(1)
     expect(mockClient.createTransport).not.toHaveBeenCalled()
   })
 
+  it("uses local fallback for $TMP only when transportInfo fails", async () => {
+    mockClient.transportInfo.mockRejectedValue(new Error("CTS endpoint unavailable"))
+
+    const result = await pickTransportProgrammatically(
+      mockClient,
+      { type: "existing", number: "IGNORED" },
+      "/path",
+      "$TMP",
+      ""
+    )
+
+    expect(result).toEqual({ cancelled: false, transport: "" })
+    expect(mockClient.transportInfo).toHaveBeenCalledTimes(1)
+  })
+
   describe("type: existing", () => {
+    it("trusts an explicit request only when transportInfo fails", async () => {
+      mockClient.transportInfo.mockRejectedValue(new Error("CTS endpoint unavailable"))
+
+      const result = await pickTransportProgrammatically(
+        mockClient,
+        { type: "existing", number: " DEV1K900123 " },
+        "/path",
+        "ZDEV",
+        ""
+      )
+
+      expect(result).toEqual({ cancelled: false, transport: "DEV1K900123" })
+      expect(mockClient.transportInfo).toHaveBeenCalledTimes(1)
+    })
+
+    it("does not trust an explicit request when transportInfo succeeds", async () => {
+      mockClient.transportInfo.mockResolvedValue({
+        DLVUNIT: "HOME",
+        TRANSPORTS: [{ TRKORR: "DEV1K900999" }],
+        LOCKS: undefined
+      })
+
+      await expect(
+        pickTransportProgrammatically(
+          mockClient,
+          { type: "existing", number: "DEV1K900123" },
+          "/path",
+          "ZDEV",
+          ""
+        )
+      ).rejects.toThrow(/DEV1K900123.*not in the modifiable list/)
+    })
+
     it("uses the requested transport when in the modifiable list", async () => {
       mockClient.transportInfo.mockResolvedValue({
         DLVUNIT: "HOME",
@@ -307,6 +456,22 @@ describe("pickTransportProgrammatically", () => {
   })
 
   describe("type: new", () => {
+    it("does not trust a new request description when transportInfo fails", async () => {
+      const error = new Error("CTS endpoint unavailable")
+      mockClient.transportInfo.mockRejectedValue(error)
+
+      await expect(
+        pickTransportProgrammatically(
+          mockClient,
+          { type: "new", description: "New TR from agent" },
+          "/path",
+          "ZDEV",
+          ""
+        )
+      ).rejects.toBe(error)
+      expect(mockClient.createTransport).not.toHaveBeenCalled()
+    })
+
     it("creates a new transport with the caller's description and returns it", async () => {
       mockClient.transportInfo.mockResolvedValue({
         DLVUNIT: "HOME",
@@ -385,6 +550,160 @@ describe("pickTransportProgrammatically", () => {
       "ZDEV",
       ""
     )
+    expect(mockWindow.showQuickPick).not.toHaveBeenCalled()
+    expect(mockWindow.showInputBox).not.toHaveBeenCalled()
+  })
+})
+
+describe("pickTransportForExistingObjectWrite", () => {
+  let mockClient: any
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockClient = {
+      transportInfo: vi.fn(),
+      createTransport: vi.fn()
+    }
+  })
+
+  it("ignores a supplied request for a local object", async () => {
+    mockClient.transportInfo.mockResolvedValue({
+      DLVUNIT: "LOCAL",
+      TRANSPORTS: [],
+      LOCKS: undefined
+    })
+
+    await expect(
+      pickTransportForExistingObjectWrite(
+        mockClient,
+        { type: "existing", number: "DEVK900123" },
+        "/object/source/main"
+      )
+    ).resolves.toEqual({ cancelled: false, transport: "" })
+    expect(mockClient.createTransport).not.toHaveBeenCalled()
+  })
+
+  it("uses an existing request only when it is currently modifiable", async () => {
+    mockClient.transportInfo.mockResolvedValue({
+      DLVUNIT: "HOME",
+      TRANSPORTS: [{ TRKORR: "DEVK900123" }],
+      LOCKS: undefined
+    })
+
+    const result = await pickTransportForExistingObjectWrite(
+      mockClient,
+      { type: "existing", number: " devk900123 " },
+      "/object/source/main"
+    )
+
+    expect(mockClient.transportInfo).toHaveBeenCalledWith("/object/source/main", "", "")
+    expect(result).toEqual({ cancelled: false, transport: "DEVK900123" })
+  })
+
+  it("accepts the existing object lock even when the modifiable list is empty", async () => {
+    mockClient.transportInfo.mockResolvedValue({
+      DLVUNIT: "HOME",
+      TRANSPORTS: [],
+      LOCKS: { HEADER: { TRKORR: "DEVK900123" } }
+    })
+
+    await expect(
+      pickTransportForExistingObjectWrite(
+        mockClient,
+        { type: "existing", number: "DEVK900123" },
+        "/object/source/main"
+      )
+    ).resolves.toEqual({ cancelled: false, transport: "DEVK900123" })
+  })
+
+  it("rejects a request that conflicts with the current object lock", async () => {
+    mockClient.transportInfo.mockResolvedValue({
+      DLVUNIT: "HOME",
+      TRANSPORTS: [{ TRKORR: "DEVK900999" }],
+      LOCKS: { HEADER: { TRKORR: "DEVK900999" } }
+    })
+
+    await expect(
+      pickTransportForExistingObjectWrite(
+        mockClient,
+        { type: "existing", number: "DEVK900123" },
+        "/object/source/main"
+      )
+    ).rejects.toThrow(/already locked to DEVK900999/)
+  })
+
+  it("rejects an existing request that is not currently modifiable", async () => {
+    mockClient.transportInfo.mockResolvedValue({
+      DLVUNIT: "HOME",
+      TRANSPORTS: [{ TRKORR: "DEVK900999" }],
+      LOCKS: undefined
+    })
+
+    await expect(
+      pickTransportForExistingObjectWrite(
+        mockClient,
+        { type: "existing", number: "DEVK900123" },
+        "/object/source/main"
+      )
+    ).rejects.toThrow(/not currently modifiable/)
+  })
+
+  it("creates a user-approved new request with the current object package", async () => {
+    mockClient.transportInfo.mockResolvedValue({
+      DLVUNIT: "HOME",
+      DEVCLASS: "ZCURRENT",
+      TRANSPORTS: [],
+      LOCKS: undefined
+    })
+    mockClient.createTransport.mockResolvedValue("DEVK900555")
+
+    const result = await pickTransportForExistingObjectWrite(
+      mockClient,
+      { type: "new", description: " Approved description " },
+      "/object/source/main",
+      "ZFALLBACK",
+      "ZLAYER"
+    )
+
+    expect(mockClient.createTransport).toHaveBeenCalledWith(
+      "/object/source/main",
+      "Approved description",
+      "ZCURRENT",
+      "ZLAYER"
+    )
+    expect(result).toEqual({ cancelled: false, transport: "DEVK900555" })
+  })
+
+  it("does not create a new request when the object is already locked", async () => {
+    mockClient.transportInfo.mockResolvedValue({
+      DLVUNIT: "HOME",
+      TRANSPORTS: [],
+      LOCKS: { HEADER: { TRKORR: "DEVK900123" } }
+    })
+
+    await expect(
+      pickTransportForExistingObjectWrite(
+        mockClient,
+        { type: "new", description: "Approved description" },
+        "/object/source/main"
+      )
+    ).rejects.toThrow(/already locked/)
+    expect(mockClient.createTransport).not.toHaveBeenCalled()
+  })
+
+  it("never opens an interactive transport dialog", async () => {
+    mockClient.transportInfo.mockResolvedValue({
+      DLVUNIT: "HOME",
+      TRANSPORTS: [{ TRKORR: "DEVK900123" }],
+      LOCKS: undefined
+    })
+
+    await pickTransportForExistingObjectWrite(
+      mockClient,
+      { type: "existing", number: "DEVK900123" },
+      "/object/source/main"
+    )
+
     expect(mockWindow.showQuickPick).not.toHaveBeenCalled()
     expect(mockWindow.showInputBox).not.toHaveBeenCalled()
   })

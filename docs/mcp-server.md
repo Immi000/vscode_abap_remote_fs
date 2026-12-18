@@ -46,6 +46,7 @@ Open VS Code Settings (`Ctrl+,`) and search for `abapfs.mcpServer`:
 | ---------------------------- | --------------------------------------------------------------------------- |
 | `abapfs.mcpServer.port`      | Default `4847` — change if there's a port conflict                          |
 | `abapfs.mcpServer.apiKey`    | Optional. Recommended on shared machines to prevent unauthorized SAP access |
+| `abapfs.mcpServer.exposeEditTool` | Default `true`. Turn off to give MCP clients read-only tools, without `replace_string_in_abap_object` |
 
 Or add directly to your `settings.json`:
 
@@ -119,10 +120,23 @@ All 40 ABAP FS tools are exposed, including:
 | `abapfs_run_unit_tests`            | Execute ABAP unit tests            |
 | `abapfs_run_atc_analysis`          | Run ATC code checks                |
 | `abapfs_run_sql_query`        | Run SQL queries against SAP tables |
+| `abapfs_workbook_cell_settings` | Read or set SAP Data Workbook cell names, systems and row limits |
 | `abapfs_manage_transports` | Read transport data                |
-| `abapfs_activate_object`             | Activate ABAP objects              |
+| `abapfs_activate_object`             | List and batch-activate inactive ABAP objects |
 | `replace_string_in_abap_object` | Edit ABAP source code (find & replace) |
 | `get_abap_diagnostics`      | Get syntax errors/warnings for a file  |
+
+## Skills
+
+The server also offers the ABAP FS [AI skills](ai/skills.md) through the MCP Skills extension, so AI tools that support it can load the same ABAP know-how Copilot uses. Skills are served next to the tools, and clients without skills support simply ignore them.
+
+Shared: Clean ABAP, ABAP Code Review Helper, Code Writing Process, Performance (ECC and HANA), SAP Research, System Personality Report, SAP Customizing, SAP Data Workbook, ADT API Discovery and SAP Background Jobs. A skill comes with every file in its folder, so any reference documents or scripts next to its `SKILL.md` are available too.
+
+Skills you switch off with **ABAP FS: Configure ABAP FS Skills** are hidden from MCP clients as well. The change applies immediately, and connected clients are told the list changed.
+
+## Protocol versions
+
+The server supports clients that start with `initialize` (protocol 2024-11-05 to 2025-11-25) and newer clients that start with `server/discover` (protocol 2026-07-28), on the same URL. Both work over HTTP and over the [stdio bridge](agent-chat/mcp.md#over-stdio-bridge).
 
 ## Write Support
 
@@ -130,10 +144,16 @@ MCP clients can now edit ABAP source code directly. The workflow:
 
 1. **Get the file URI** — call `abapfs_get_workspace_uri` with object name/type/connection
 2. **Read current code** — call `abapfs_get_object_source` or `abapfs_search_object_source`
-3. **Edit** — call `replace_string_in_abap_object` with the URI, old text, and new text
-4. **Verify** — call `get_abap_diagnostics` with the same URI to check for syntax errors
+3. **Check transport** — call `abapfs_get_object_transport_status` for the exact object. Never
+   invent a request or description; use only a user-supplied or explicitly approved existing/new
+   choice.
+4. **Edit** — call `replace_string_in_abap_object` with the URI, old text, new text, and optional
+   approved `transportChoice`. The tool saves through the normal provider and verifies the
+   resulting inactive SAP source.
+5. **Verify** — read `version: "inactive"` when inspecting pending source, then call
+   `get_abap_diagnostics` with the same URI to check for syntax errors.
 
-Edits are immediately synced to SAP (ABAP FS handles locking, saving, and unlocking automatically). There is no keep/undo UI — changes are applied directly.
+Edits are immediately synced to SAP (ABAP FS handles locking, saving, and unlocking automatically). The same tool is available to Copilot in VS Code. Enable `abapfs.editReview.enabled` to get a per-file Keep/Undo review in VS Code: the edited object opens with its changes highlighted, **Keep** acknowledges them and **Undo** writes the source from before the edits back to SAP. Leave it off when you drive ABAP FS from a client outside VS Code and don't watch the editor.
 
 > **Restrict what MCP clients can change:** Enable the [Write Policy](ai/write-policy.md) to limit edits, object creation, deletion, activation and text element changes to specific connections, packages, object names or types. Requests from MCP clients that violate the policy are always blocked — they never get the "Allow once" confirmation.
 

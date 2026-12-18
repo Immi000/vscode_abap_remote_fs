@@ -1,14 +1,13 @@
 import * as vscode from "vscode"
 import { funWindow as window } from "../services/funMessenger"
-import { getClient, getRoot } from "../adt/conections"
+import { getOrCreateClient, getOrCreateRoot } from "../adt/conections"
 import {
   getTextElementsSafe,
   updateTextElementsWithTransport,
-  TextElement,
-  TextElementCategory
+  type TextElement,
+  type TextElementCategory
 } from "../adt/textElements"
 import { logCommands } from "../services/abapCopilotLogger"
-import { session_types } from "abap-adt-api"
 import { logTelemetry } from "../services/telemetry"
 import { isAbapFile } from "abapfs"
 import { parseObjectName } from "../adt/textElements"
@@ -108,7 +107,7 @@ export async function manageTextElementsCommand(uri?: vscode.Uri): Promise<void>
     // localized category labels ("Programs" / "Programme" / "Zdrojové programy").
     // See GitHub issue #445 for the original localization bug.
     try {
-      const root = getRoot(sourceUri.authority)
+      const root = await getOrCreateRoot(sourceUri.authority)
       const file = await root.getNodeAsync(sourceUri.path)
 
       if (!isAbapFile(file)) {
@@ -164,7 +163,7 @@ async function showTextElementsEditor(programName: string, sourceUri: vscode.Uri
     return
   }
 
-  const client = getClient(connectionId)
+  const client = await getOrCreateClient(connectionId)
   if (!client) {
     window.showErrorMessage("No ADT connection available. Please connect to an SAP system first.")
     return
@@ -220,7 +219,7 @@ export async function openTextElementsInSapGui(
     const objectInfo = parseObjectName(programName)
 
     // Get ADT client
-    const client = getClient(connectionId)
+    const client = await getOrCreateClient(connectionId)
 
     // Map to SAP GUI object types
     let sapGuiObjectType: string
@@ -380,14 +379,13 @@ async function handleSaveTextElements(
   try {
     await assertTextElementsAllowed(await textElementsTarget(connectionId, programName))
     // Get client using the connectionId from the original context - get original client, not clone
-    const client = getClient(connectionId, false) // false = don't clone, get original client
+    const client = await getOrCreateClient(connectionId, false) // false = don't clone, get original client
     if (!client) {
       window.showErrorMessage(`No ADT connection available for ${connectionId}.`)
       return
     }
-    client.stateful = session_types.stateful
-
-    const validTextElements = textElements.filter(te => te.id && te.text)
+    // Webview only sends blank text for rows that were already blank in SAP
+    const validTextElements = textElements.filter(te => te.id && typeof te.text === "string")
 
     await updateTextElementsWithTransport(
       client,
@@ -418,7 +416,7 @@ async function handleRefreshTextElements(
 ): Promise<void> {
   try {
     // Get client using the connectionId from the original context
-    const client = getClient(connectionId)
+    const client = await getOrCreateClient(connectionId)
     if (!client) {
       window.showErrorMessage(`No ADT connection available for ${connectionId}.`)
       panel.webview.postMessage({
@@ -689,6 +687,23 @@ function getTextElementsWebviewContent(
         let activeCategory = 'symbols';
         let textElements = textElementsByCategory[activeCategory] || [];
         let pendingDeleteIndex = -1;
+        let originalBlankIds = collectBlankIds(textElementsByCategory);
+
+        function collectBlankIds(byCategory) {
+          const result = {};
+          Object.keys(byCategory || {}).forEach(category => {
+            result[category] = new Set(
+              (byCategory[category] || []).filter(te => te.id && !te.text).map(te => te.id)
+            );
+          });
+          return result;
+        }
+
+        // Blank text loaded from SAP must round-trip; new or edited rows still need text
+        function isOriginalBlank(element) {
+          const ids = originalBlankIds[activeCategory];
+          return !element.text && !!ids && ids.has(element.id);
+        }
 
         function updateDdicColumnVisibility() {
           const visible = activeCategory === 'selections';
@@ -905,7 +920,7 @@ function getTextElementsWebviewContent(
                     usedIds.add(element.id);
                 }
                 
-                if (!element.text) {
+                if (!element.text && !isOriginalBlank(element)) {
                     errors.push(\`Row \${index + 1}: Text is required\`);
                 }
                 
@@ -919,7 +934,7 @@ function getTextElementsWebviewContent(
                 return;
             }
             
-            const validElements = textElements.filter(te => te.id && te.text);
+            const validElements = textElements.filter(te => te.id && (te.text || isOriginalBlank(te)));
 
             if (textElements.length > 0 && validElements.length === 0) {
                 showStatus('error', 'No valid text elements to save');
@@ -964,6 +979,7 @@ function getTextElementsWebviewContent(
                 case 'refresh':
                     // Update textElements array and re-render
                   textElementsByCategory = message.textElements || {};
+                  originalBlankIds = collectBlankIds(textElementsByCategory);
                   textElements = textElementsByCategory[activeCategory] || [];
                     renderTable();
                     updateElementCount();

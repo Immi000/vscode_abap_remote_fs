@@ -1,34 +1,33 @@
-import { AtcWorkList } from "abap-adt-api"
-import { Task } from "fp-ts/lib/Task"
+import { type AtcWorkList } from "abap-adt-api"
+import { type Task } from "fp-ts/lib/Task"
 import {
   commands,
   Disposable,
   EventEmitter,
   Position,
-  TextDocumentContentChangeEvent,
+  type TextDocumentContentChangeEvent,
   ThemeColor,
   ThemeIcon,
-  TreeDataProvider,
+  type TreeDataProvider,
   TreeItem,
   TreeItemCollapsibleState,
   Uri
 } from "vscode"
 import { funWindow as window } from "../../services/funMessenger"
-import { getClient } from "../../adt/conections"
+import { getOrCreateClient } from "../../adt/conections"
 import { AdtObjectFinder } from "../../adt/operations/AdtObjectFinder"
 import { AbapFsCommands } from "../../commands"
 import {
-  AtcWLFinding,
-  AtcWLobject,
+  type AtcWLFinding,
+  type AtcWLobject,
   getVariant,
   runInspector,
   runInspectorByAdtUrl
 } from "./codeinspector"
-import * as R from "ramda"
 import { AbapFile } from "abapfs"
 import { AdtObjectActivator } from "../../adt/operations/AdtObjectActivator"
 import { atcRefresh } from "./commands"
-import { AbapObjectBase } from "abapobject/out/AbapObject"
+import { AbapObjectBase } from "abapobject"
 import { log } from "../../lib"
 import { setContext } from "../../context"
 
@@ -38,8 +37,13 @@ export interface FindingMarker {
   start: Position
 }
 
-export const hasExemption = (f: AtcWLFinding) => !!f.exemptionApproval
-export const approvedExemption = (f: AtcWLFinding) => f.exemptionApproval === "-"
+const noExemption = (finding: AtcWLFinding & { noExemption?: string | boolean }) =>
+  String(finding.noExemption) === "true"
+
+export const hasExemption = (finding: AtcWLFinding) =>
+  !!finding.exemptionApproval && !noExemption(finding)
+export const approvedExemption = (finding: AtcWLFinding) =>
+  finding.exemptionApproval === "-" && !noExemption(finding)
 
 export class AtcRoot extends TreeItem {
   systems = new Map<string, AtcSystem>()
@@ -75,7 +79,7 @@ interface ResFinding extends AtcWLFinding {
   start?: Position
   file?: AbapFile
 }
-interface ResObject extends AtcWLobject {
+export interface ResObject extends AtcWLobject {
   findings: ResFinding[]
 }
 const zeroPos = new Position(0, 0)
@@ -112,16 +116,21 @@ export class AtcSystem extends TreeItem {
     for (const o of this.children) if (o.hasError) return true
     return false
   }
-  async load(task: Task<AtcWorkList>, showDecorations = true) {
+  async load(
+    task: Task<AtcWorkList>,
+    showDecorations = true,
+    onResults?: (objects: ResObject[]) => void
+  ) {
     this.refresh = async () => {
       const wl = await task()
       const finder = new AdtObjectFinder(this.connectionId)
       this.children = []
 
-      const objects = R.sortWith<AtcWLobject>([R.ascend(R.prop("type")), R.ascend(R.prop("name"))])(
-        wl.objects.filter(o => o.findings.length > 0)
+      const objects = [...wl.objects.filter(o => o.findings.length > 0)].sort((a, b) =>
+        a.type < b.type ? -1 : a.type > b.type ? 1 : a.name < b.name ? -1 : a.name > b.name ? 1 : 0
       )
       this.objects = await resolveObjects(objects, finder)
+      onResults?.(this.objects)
       this.updateChildren(showDecorations)
     }
     return this.refresh()
@@ -265,10 +274,13 @@ class AtcProvider implements TreeDataProvider<AtcNode> {
         if (this.activationListeners.has(s.connectionId)) continue
         const listener = AdtObjectActivator.get(s.connectionId).onActivate(e => {
           const parent = e.object instanceof AbapObjectBase ? e.object.parent : undefined
-          const h = s.children.find(
-            o =>
-              (o.object.name === e.object.name && o.object.objectTypeId === e.object.type) ||
-              (o.object.name === parent?.name && o.object.objectTypeId === parent?.type)
+          const activated = [
+            ...(e.object ? [{ name: e.object.name, type: e.object.type }] : []),
+            ...(parent ? [{ name: parent.name, type: parent.type }] : []),
+            ...e.objects.map(o => ({ name: o["adtcore:name"], type: o["adtcore:type"] }))
+          ]
+          const h = s.children.find(o =>
+            activated.some(a => o.object.name === a.name && o.object.objectTypeId === a.type)
           )
           if (h) atcRefresh()
         })
@@ -295,12 +307,13 @@ class AtcProvider implements TreeDataProvider<AtcNode> {
     uri: string,
     connectionId: string,
     overrideVariant?: string,
-    showUi = true
+    showUi = true,
+    onResults?: (objects: ResObject[]) => void
   ): Promise<string> {
-    const client = getClient(connectionId)
+    const client = await getOrCreateClient(connectionId)
     const { variant, checkVariant } = await getVariant(client, connectionId, overrideVariant)
     const system = await this.root.child(connectionId, checkVariant)
-    await system.load(() => runInspectorByAdtUrl(uri, system.variant, client), showUi)
+    await system.load(() => runInspectorByAdtUrl(uri, checkVariant, client), showUi, onResults)
     if (showUi) {
       commands.executeCommand("abapfs.atcFinds.focus")
       this.setAutoRefresh(this.autoRefresh)
@@ -313,13 +326,14 @@ class AtcProvider implements TreeDataProvider<AtcNode> {
     uri: Uri,
     setvariant?: (variant: string) => void,
     overrideVariant?: string,
-    showUi = true
+    showUi = true,
+    onResults?: (objects: ResObject[]) => void
   ): Promise<string> {
-    const client = getClient(uri.authority)
+    const client = await getOrCreateClient(uri.authority)
     const { variant, checkVariant } = await getVariant(client, uri.authority, overrideVariant)
     if (setvariant) setvariant(variant)
     const system = await this.root.child(uri.authority, checkVariant)
-    await system.load(() => runInspector(uri, system.variant, client), showUi)
+    await system.load(() => runInspector(uri, checkVariant, client), showUi, onResults)
     if (showUi) {
       commands.executeCommand("abapfs.atcFinds.focus")
       this.setAutoRefresh(this.autoRefresh)

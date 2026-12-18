@@ -1,103 +1,111 @@
+import { beforeEach, describe, expect, it, vi } from "vitest"
+
 /**
  * Tests for mcpServer.ts
- * Tests the JSON Schema to Zod converter (jsonSchemaPropertyToZod/jsonSchemaToZod),
- * API key validation logic, and exported server lifecycle functions.
+ * Tests API key validation logic and exported server lifecycle functions.
+ * What the server offers (tools, skills) is covered by mcpTools.test.ts and mcpSkills.test.ts.
  */
 
-jest.mock(
-  "vscode",
-  () => ({
-    workspace: {
-      getConfiguration: jest.fn().mockReturnValue({
-        get: jest.fn((key: string, defaultVal: any) => defaultVal),
-        update: jest.fn()
+vi.mock("vscode", () => ({
+  workspace: {
+    getConfiguration: vi.fn().mockReturnValue({
+      get: vi.fn(function (key: string, defaultVal: any) {
+        return defaultVal
       }),
-      workspaceFolders: []
-    },
-    lm: { tools: [], invokeTool: jest.fn() },
-    window: {
-      showInformationMessage: jest.fn(),
-      showErrorMessage: jest.fn(),
-      showWarningMessage: jest.fn()
-    },
-    CancellationTokenSource: jest.fn().mockImplementation(() => ({ token: {} })),
-    LanguageModelTextPart: class {
-      constructor(public value: string) {}
-    }
+      update: vi.fn()
+    }),
+    workspaceFolders: [],
+    onDidChangeConfiguration: vi.fn(() => ({ dispose: vi.fn() }))
+  },
+  lm: { tools: [], invokeTool: vi.fn() },
+  window: {
+    showInformationMessage: vi.fn(),
+    showErrorMessage: vi.fn(),
+    showWarningMessage: vi.fn()
+  },
+  ConfigurationTarget: { Workspace: 2 },
+  CancellationTokenSource: vi.fn().mockImplementation(function () {
+    return { token: {} }
   }),
-  { virtual: true }
-)
-
-jest.mock("./funMessenger", () => ({
-  funWindow: {
-    showInformationMessage: jest.fn(),
-    showErrorMessage: jest.fn(),
-    showWarningMessage: jest.fn()
+  TreeItem: class {
+    constructor(
+      public label?: string,
+      public collapsibleState?: number
+    ) {}
+  },
+  TreeItemCollapsibleState: { None: 0, Collapsed: 1, Expanded: 2 },
+  EventEmitter: class {
+    event = vi.fn()
+    fire = vi.fn()
+    dispose = vi.fn()
+  },
+  Uri: {
+    parse: vi.fn((value: string) => ({
+      path: value,
+      toString: () => value,
+      with: vi.fn()
+    }))
+  },
+  LanguageModelTextPart: class {
+    constructor(public value: string) {}
   }
 }))
 
-jest.mock("../lib", () => ({
-  log: jest.fn()
+vi.mock("./funMessenger", () => ({
+  funWindow: {
+    showInformationMessage: vi.fn(),
+    showErrorMessage: vi.fn(),
+    showWarningMessage: vi.fn()
+  }
 }))
 
-jest.mock("./lm-tools/toolRegistry", () => ({
-  toolRegistry: { get: jest.fn().mockReturnValue(undefined) }
+vi.mock("../lib", () => ({
+  log: vi.fn()
 }))
 
-// Mock MCP SDK modules
-jest.mock(
-  "@modelcontextprotocol/sdk/server/mcp.js",
-  () => ({
-    McpServer: jest.fn().mockImplementation(() => ({ registerTool: jest.fn(), connect: jest.fn() }))
-  }),
-  { virtual: true }
-)
-jest.mock(
-  "@modelcontextprotocol/sdk/server/streamableHttp.js",
-  () => ({ StreamableHTTPServerTransport: jest.fn() }),
-  { virtual: true }
-)
-jest.mock(
-  "@modelcontextprotocol/sdk/types.js",
-  () => ({ isInitializeRequest: jest.fn().mockReturnValue(false) }),
-  { virtual: true }
-)
-
-jest.mock("./lm-tools/toolGuard", () => ({
-  assertToolInvocationAuthorized: jest.fn(),
-  isToolInvocationAuthorized: jest.fn(() => true),
-  createMcpAuthorizedOptions: jest.fn((input: unknown) => ({ input }))
+vi.mock("./mcpTools", () => ({
+  createMcpServer: vi.fn(() => ({ connect: vi.fn() }))
 }))
-jest.mock("../adt/conections", () => ({ getRoot: jest.fn(), getOrCreateRoot: jest.fn() }))
+
+vi.mock("./mcpSkills", () => ({
+  isSkillEnabled: vi.fn(() => true),
+  loadMcpSkills: vi.fn(async () => undefined),
+  mcpSkillsRoot: vi.fn(() => "/fake/skills")
+}))
+
+vi.mock("@modelcontextprotocol/node", async importOriginal => ({
+  ...(await importOriginal<typeof import("@modelcontextprotocol/node")>()),
+  NodeStreamableHTTPServerTransport: vi.fn(class {})
+}))
 import * as vscode from "vscode"
-import { toolRegistry } from "./lm-tools/toolRegistry"
-import { isMcpInvocation } from "./writePolicy"
 import {
-  createMcpServer,
   initializeMcpServer,
   getMcpServerStatus,
-  jsonSchemaPropertyToZod,
-  jsonSchemaToZod,
+  startMcpServerCommand,
   validateApiKey
 } from "./mcpServer"
+import type { Mock } from "vitest"
 
-jest.mock("../langClient", () => ({
-  triggerSyntaxCheck: jest.fn()
+vi.mock("../langClient", () => ({
+  triggerSyntaxCheck: vi.fn()
 }))
 
 describe("mcpServer", () => {
   const mockContext = {
     subscriptions: [] as any[],
-    globalState: { get: jest.fn(), update: jest.fn() },
+    globalState: { get: vi.fn(), update: vi.fn() },
     extensionPath: "/fake/path"
   } as any
 
   beforeEach(() => {
-    jest.clearAllMocks()
+    vi.clearAllMocks()
     mockContext.subscriptions = []
-    ;(vscode.workspace.getConfiguration as jest.Mock).mockReturnValue({
-      get: jest.fn((key: string, defaultVal: any) => defaultVal),
-      update: jest.fn()
+    ;(vscode.workspace as any).workspaceFolders = []
+    ;(vscode.workspace.getConfiguration as Mock).mockReturnValue({
+      get: vi.fn(function (key: string, defaultVal: any) {
+        return defaultVal
+      }),
+      update: vi.fn()
     })
   })
 
@@ -125,8 +133,8 @@ describe("mcpServer", () => {
 
   describe("initializeMcpServer", () => {
     it("resolves without throwing when autoStart=false", async () => {
-      ;(vscode.workspace.getConfiguration as jest.Mock).mockReturnValue({
-        get: jest.fn((key: string, def: any) => {
+      ;(vscode.workspace.getConfiguration as Mock).mockReturnValue({
+        get: vi.fn(function (key: string, def: any) {
           if (key === "autoStart") return false
           return def
         })
@@ -135,8 +143,8 @@ describe("mcpServer", () => {
     })
 
     it("does not start server when autoStart=false", async () => {
-      ;(vscode.workspace.getConfiguration as jest.Mock).mockReturnValue({
-        get: jest.fn((key: string, def: any) => {
+      ;(vscode.workspace.getConfiguration as Mock).mockReturnValue({
+        get: vi.fn(function (key: string, def: any) {
           if (key === "autoStart") return false
           return def
         })
@@ -146,57 +154,44 @@ describe("mcpServer", () => {
       expect(status.isRunning).toBe(false)
     })
   })
-})
 
-describe("createMcpServer write policy context", () => {
-  afterEach(() => {
-    ;(vscode.lm as any).tools = []
-    ;(toolRegistry.get as jest.Mock).mockReturnValue(undefined)
-  })
-
-  const registeredHandler = (name: string) => {
-    const server = createMcpServer() as any
-    const call = (server.registerTool as jest.Mock).mock.calls.find(c => c[0] === name)
-    return call[2] as (args: Record<string, unknown>) => Promise<any>
-  }
-
-  it("runs wrapped LM tools inside the MCP context", async () => {
-    let seen: boolean | undefined
-    ;(vscode.lm as any).tools = [
-      { name: "abapfs_test_tool", description: "", tags: ["abap-fs"], inputSchema: {} }
-    ]
-    ;(toolRegistry.get as jest.Mock).mockReturnValue({
-      invoke: jest.fn(async () => {
-        await new Promise(resolve => setTimeout(resolve, 1))
-        seen = isMcpInvocation()
-        return { content: [] }
+  describe("startMcpServerCommand", () => {
+    it("returns the server status when the user declines to start", async () => {
+      ;(vscode.lm as any).selectChatModels = vi.fn().mockResolvedValue([{}])
+      ;(vscode.window as any).showQuickPick = vi.fn().mockResolvedValue(undefined)
+      mockContext.globalState.get.mockReturnValue(false)
+      ;(vscode.workspace.getConfiguration as Mock).mockReturnValue({
+        get: vi.fn(),
+        update: vi.fn(() => new Promise<void>(() => {}))
       })
+
+      const status = await startMcpServerCommand(mockContext)
+
+      expect(status).toEqual(getMcpServerStatus())
+      expect(status.isRunning).toBe(false)
+      expect(status.url).toBe("")
     })
 
-    const result = await registeredHandler("abapfs_test_tool")({})
+    it("starts the server without waiting for autoStart persistence", async () => {
+      ;(vscode.workspace as any).workspaceFolders = [{}]
+      mockContext.globalState.get.mockReturnValue(true)
+      const update = vi.fn(() => new Promise<void>(() => {}))
+      ;(vscode.workspace.getConfiguration as Mock).mockReturnValue({
+        get: vi.fn((_key: string, defaultValue: unknown) => defaultValue),
+        update
+      })
 
-    expect(result.isError).toBeUndefined()
-    expect(seen).toBe(true)
-    expect(isMcpInvocation()).toBe(false)
-  })
+      try {
+        const status = await startMcpServerCommand(mockContext)
 
-  it("registers MCP-only tools inside the MCP context", () => {
-    expect(registeredHandler("replace_string_in_abap_object")).toBeInstanceOf(Function)
-    expect(registeredHandler("get_abap_diagnostics")).toBeInstanceOf(Function)
-  })
-})
-
-// ============================================================================
-// Internal function tests via barrel module pattern (test the logic directly)
-// ============================================================================
-
-describe("mcpServer internals - jsonSchemaToZod converter", () => {
-  // We test the converter logic by starting the server and checking
-  // it doesn't throw on various schema shapes. We can also test via
-  // importing the module and checking it handles edge cases.
-
-  it("module loads without error", () => {
-    expect(() => require("./mcpServer")).not.toThrow()
+        expect(update).toHaveBeenCalledWith("autoStart", true, vscode.ConfigurationTarget.Workspace)
+        expect(status.isRunning).toBe(true)
+      } finally {
+        mockContext.subscriptions.forEach((subscription: { dispose: () => void }) =>
+          subscription.dispose()
+        )
+      }
+    })
   })
 })
 
@@ -206,8 +201,8 @@ describe("mcpServer internals - jsonSchemaToZod converter", () => {
 describe("mcpServer - API key validation logic", () => {
   it("allows access when no API key configured (backwards compat)", async () => {
     // When apiKey is empty string, validateApiKey should return true
-    ;(vscode.workspace.getConfiguration as jest.Mock).mockReturnValue({
-      get: jest.fn((key: string, def: any) => {
+    ;(vscode.workspace.getConfiguration as Mock).mockReturnValue({
+      get: vi.fn(function (key: string, def: any) {
         if (key === "apiKey") return ""
         return def
       })
@@ -216,192 +211,9 @@ describe("mcpServer - API key validation logic", () => {
     // Verify indirectly via initializeMcpServer with autoStart=false not throwing
     const ctx = {
       subscriptions: [] as any[],
-      globalState: { get: jest.fn(), update: jest.fn() }
+      globalState: { get: vi.fn(), update: vi.fn() }
     } as any
     await expect(initializeMcpServer(ctx)).resolves.not.toThrow()
-  })
-})
-
-// ============================================================================
-// JSON Schema to Zod converter tests
-// ============================================================================
-
-describe("jsonSchemaPropertyToZod", () => {
-  it("converts string type (required)", () => {
-    const zodType = jsonSchemaPropertyToZod({ type: "string" }, true)
-    expect(zodType.parse("hello")).toBe("hello")
-    expect(() => zodType.parse(123)).toThrow()
-  })
-
-  it("converts string type (optional)", () => {
-    const zodType = jsonSchemaPropertyToZod({ type: "string" }, false)
-    expect(zodType.parse(undefined)).toBeUndefined()
-    expect(zodType.parse("hello")).toBe("hello")
-  })
-
-  it("converts number type", () => {
-    const zodType = jsonSchemaPropertyToZod({ type: "number" }, true)
-    expect(zodType.parse(42)).toBe(42)
-    expect(() => zodType.parse("not a number")).toThrow()
-  })
-
-  it("converts integer type (same as number in zod)", () => {
-    const zodType = jsonSchemaPropertyToZod({ type: "integer" }, true)
-    expect(zodType.parse(7)).toBe(7)
-    expect(() => zodType.parse("nope")).toThrow()
-  })
-
-  it("converts boolean type", () => {
-    const zodType = jsonSchemaPropertyToZod({ type: "boolean" }, true)
-    expect(zodType.parse(true)).toBe(true)
-    expect(zodType.parse(false)).toBe(false)
-    expect(() => zodType.parse("true")).toThrow()
-  })
-
-  it("converts array of strings", () => {
-    const zodType = jsonSchemaPropertyToZod({ type: "array", items: { type: "string" } }, true)
-    expect(zodType.parse(["a", "b"])).toEqual(["a", "b"])
-    expect(() => zodType.parse([1, 2])).toThrow()
-  })
-
-  it("converts array with no items schema to array of unknown", () => {
-    const zodType = jsonSchemaPropertyToZod({ type: "array" }, true)
-    expect(zodType.parse([1, "two", true])).toEqual([1, "two", true])
-  })
-
-  it("converts object with properties", () => {
-    const zodType = jsonSchemaPropertyToZod(
-      {
-        type: "object",
-        properties: {
-          name: { type: "string" },
-          age: { type: "number" }
-        },
-        required: ["name"]
-      },
-      true
-    )
-    // name is required, age is optional
-    expect(zodType.parse({ name: "Alice" })).toEqual({ name: "Alice" })
-    expect(zodType.parse({ name: "Bob", age: 30 })).toEqual({ name: "Bob", age: 30 })
-    expect(() => zodType.parse({ age: 25 })).toThrow() // name missing
-  })
-
-  it("converts object without properties to record", () => {
-    const zodType = jsonSchemaPropertyToZod({ type: "object" }, true)
-    expect(zodType.parse({ any: "thing" })).toEqual({ any: "thing" })
-  })
-
-  it("converts enum strings", () => {
-    const zodType = jsonSchemaPropertyToZod(
-      { type: "string", enum: ["red", "green", "blue"] },
-      true
-    )
-    expect(zodType.parse("red")).toBe("red")
-    expect(() => zodType.parse("yellow")).toThrow()
-  })
-
-  it("handles unknown type by accepting anything", () => {
-    const zodType = jsonSchemaPropertyToZod({ type: "foobar" }, true)
-    expect(zodType.parse("anything")).toBe("anything")
-    expect(zodType.parse(123)).toBe(123)
-    expect(zodType.parse(null)).toBe(null)
-  })
-
-  it("handles missing type by accepting anything", () => {
-    const zodType = jsonSchemaPropertyToZod({}, true)
-    expect(zodType.parse("anything")).toBe("anything")
-    expect(zodType.parse(42)).toBe(42)
-  })
-
-  it("attaches description when present", () => {
-    const zodType = jsonSchemaPropertyToZod({ type: "string", description: "A name field" }, true)
-    expect(zodType.description).toBe("A name field")
-  })
-
-  it("handles nested objects", () => {
-    const zodType = jsonSchemaPropertyToZod(
-      {
-        type: "object",
-        properties: {
-          address: {
-            type: "object",
-            properties: {
-              city: { type: "string" },
-              zip: { type: "string" }
-            },
-            required: ["city"]
-          }
-        },
-        required: ["address"]
-      },
-      true
-    )
-    expect(zodType.parse({ address: { city: "Berlin" } })).toEqual({
-      address: { city: "Berlin" }
-    })
-    expect(() => zodType.parse({ address: {} })).toThrow() // city missing
-  })
-
-  it("handles array of objects", () => {
-    const zodType = jsonSchemaPropertyToZod(
-      {
-        type: "array",
-        items: {
-          type: "object",
-          properties: { id: { type: "number" } },
-          required: ["id"]
-        }
-      },
-      true
-    )
-    expect(zodType.parse([{ id: 1 }, { id: 2 }])).toEqual([{ id: 1 }, { id: 2 }])
-    expect(() => zodType.parse([{}])).toThrow() // id missing
-  })
-})
-
-describe("jsonSchemaToZod", () => {
-  it("returns empty object for undefined schema", () => {
-    const result = jsonSchemaToZod(undefined)
-    expect(result).toEqual({})
-  })
-
-  it("returns empty object for schema with no properties", () => {
-    const result = jsonSchemaToZod({ type: "object" })
-    expect(result).toEqual({})
-  })
-
-  it("converts a schema with mixed required and optional fields", () => {
-    const result = jsonSchemaToZod({
-      type: "object",
-      properties: {
-        name: { type: "string" },
-        count: { type: "number" },
-        active: { type: "boolean" }
-      },
-      required: ["name"]
-    })
-
-    expect(Object.keys(result)).toEqual(["name", "count", "active"])
-    // name is required — should reject undefined
-    expect(result.name.parse("test")).toBe("test")
-    expect(() => result.name.parse(undefined)).toThrow()
-    // count is optional — should accept undefined
-    expect(result.count.parse(undefined)).toBeUndefined()
-    expect(result.count.parse(5)).toBe(5)
-  })
-
-  it("converts a schema with no required array (all optional)", () => {
-    const result = jsonSchemaToZod({
-      type: "object",
-      properties: {
-        foo: { type: "string" },
-        bar: { type: "number" }
-      }
-    })
-
-    expect(result.foo.parse(undefined)).toBeUndefined()
-    expect(result.bar.parse(undefined)).toBeUndefined()
   })
 })
 
@@ -415,8 +227,8 @@ describe("validateApiKey", () => {
   }
 
   it("returns true when no API key is configured (empty string)", () => {
-    ;(vscode.workspace.getConfiguration as jest.Mock).mockReturnValue({
-      get: jest.fn((key: string, def: any) => {
+    ;(vscode.workspace.getConfiguration as Mock).mockReturnValue({
+      get: vi.fn(function (key: string, def: any) {
         if (key === "apiKey") return ""
         return def
       })
@@ -425,8 +237,8 @@ describe("validateApiKey", () => {
   })
 
   it("returns false when API key is configured but no Authorization header", () => {
-    ;(vscode.workspace.getConfiguration as jest.Mock).mockReturnValue({
-      get: jest.fn((key: string, def: any) => {
+    ;(vscode.workspace.getConfiguration as Mock).mockReturnValue({
+      get: vi.fn(function (key: string, def: any) {
         if (key === "apiKey") return "my-secret-key"
         return def
       })
@@ -435,8 +247,8 @@ describe("validateApiKey", () => {
   })
 
   it("returns true for valid Bearer token", () => {
-    ;(vscode.workspace.getConfiguration as jest.Mock).mockReturnValue({
-      get: jest.fn((key: string, def: any) => {
+    ;(vscode.workspace.getConfiguration as Mock).mockReturnValue({
+      get: vi.fn(function (key: string, def: any) {
         if (key === "apiKey") return "my-secret-key"
         return def
       })
@@ -445,8 +257,8 @@ describe("validateApiKey", () => {
   })
 
   it("returns true for valid plain token (no Bearer prefix)", () => {
-    ;(vscode.workspace.getConfiguration as jest.Mock).mockReturnValue({
-      get: jest.fn((key: string, def: any) => {
+    ;(vscode.workspace.getConfiguration as Mock).mockReturnValue({
+      get: vi.fn(function (key: string, def: any) {
         if (key === "apiKey") return "my-secret-key"
         return def
       })
@@ -455,8 +267,8 @@ describe("validateApiKey", () => {
   })
 
   it("returns false for wrong API key", () => {
-    ;(vscode.workspace.getConfiguration as jest.Mock).mockReturnValue({
-      get: jest.fn((key: string, def: any) => {
+    ;(vscode.workspace.getConfiguration as Mock).mockReturnValue({
+      get: vi.fn(function (key: string, def: any) {
         if (key === "apiKey") return "correct-key"
         return def
       })
@@ -465,8 +277,8 @@ describe("validateApiKey", () => {
   })
 
   it("returns false when token length differs from configured key", () => {
-    ;(vscode.workspace.getConfiguration as jest.Mock).mockReturnValue({
-      get: jest.fn((key: string, def: any) => {
+    ;(vscode.workspace.getConfiguration as Mock).mockReturnValue({
+      get: vi.fn(function (key: string, def: any) {
         if (key === "apiKey") return "short"
         return def
       })
@@ -475,8 +287,8 @@ describe("validateApiKey", () => {
   })
 
   it("uses constant-time comparison (same-length wrong key still rejected)", () => {
-    ;(vscode.workspace.getConfiguration as jest.Mock).mockReturnValue({
-      get: jest.fn((key: string, def: any) => {
+    ;(vscode.workspace.getConfiguration as Mock).mockReturnValue({
+      get: vi.fn(function (key: string, def: any) {
         if (key === "apiKey") return "abcde"
         return def
       })

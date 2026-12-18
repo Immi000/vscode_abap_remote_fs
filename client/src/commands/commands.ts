@@ -1,11 +1,11 @@
 import { PACKAGE, AdtObjectCreator } from "../adt/operations/AdtObjectCreator"
 import { assertWriteAllowed, targetFromObject } from "../services/writePolicy"
 import {
-  CreatableTypeIds,
-  PackageTypes,
+  type CreatableTypeIds,
+  type PackageTypes,
   CreatableTypes,
   isBindingOptions,
-  NewObjectOptions
+  type NewObjectOptions
 } from "abap-adt-api"
 import { MySearchResult } from "../adt/operations/AdtObjectFinder"
 import { SapGuiPanel } from "../views/sapgui/SapGuiPanel"
@@ -17,6 +17,7 @@ import {
   ProgressLocation,
   Range,
   FileChangeType,
+  CancellationError,
   extensions
 } from "vscode"
 import * as vscode from "vscode"
@@ -49,12 +50,13 @@ import { showAbapDoc } from "../views/help"
 import { showQuery } from "../views/query/query"
 import {
   ADTSCHEME,
-  getClient,
+  getOrCreateClient,
   getRoot,
   uriRoot,
   getOrCreateRoot,
   disconnect,
-  clearConnectionFailure
+  clearConnectionFailure,
+  announceBrowserSsoLogin
 } from "../adt/conections"
 import { isAbapFolder, isAbapFile, isAbapStat } from "abapfs"
 import { AdtObjectActivator } from "../adt/operations/AdtObjectActivator"
@@ -90,20 +92,30 @@ export function currentUri() {
   return uri
 }
 
-async function saveDirtyAdtDocuments(connectionId: string) {
-  const dirtyDocuments = workspace.textDocuments.filter(
-    document =>
-      document.isDirty &&
-      document.uri.scheme === ADTSCHEME &&
-      document.uri.authority === connectionId
-  )
+const SHOW_ACTIVATION_LOG = "Show activation log"
 
+async function saveBeforeActivation(
+  documents: readonly vscode.TextDocument[],
+  report: (message: string) => void
+) {
+  const dirtyDocuments = documents.filter(document => document.isDirty)
+  if (!dirtyDocuments.length) return
+  report("Saving changes...")
   for (const document of dirtyDocuments) {
     const saved = await document.save()
     if (!saved) {
-      throw new Error(`Failed to save ${document.uri.path} before activation.`)
+      throw new Error(
+        `Failed to save ${document.uri.path} before activation. Please save manually and try again.`
+      )
     }
   }
+  // lets the save listeners settle before the activation request
+  await new Promise(resolve => setTimeout(resolve, 100))
+}
+
+async function showActivationError(message: string) {
+  const action = await window.showErrorMessage(message, SHOW_ACTIVATION_LOG)
+  if (action === SHOW_ACTIVATION_LOG) channel.show(true)
 }
 
 export function currentAbapFile() {
@@ -122,7 +134,7 @@ export function openObject(connId: string, uri: string, objectType?: string) {
   return window.withProgress(
     { location: ProgressLocation.Notification, title: "Opening..." },
     async () => {
-      const root = getRoot(connId)
+      const root = await getOrCreateRoot(connId)
       let result = await root.findByAdtUri(uri, true)
 
       // If not found, try refreshing the workspace (for newly created objects)
@@ -198,7 +210,7 @@ export class AdtCommands {
   private static async extractMethod(url: string, range: Range) {
     logTelemetry("command_extract_method_called")
     const uri = Uri.parse(url)
-    const client = getClient(uri.authority)
+    const client = await getOrCreateClient(uri.authority)
     const root = getRoot(uri.authority)
     const file = await root.getNodeAsync(uri.path)
     if (isAbapFile(file)) {
@@ -260,8 +272,12 @@ export class AdtCommands {
       username = remote.username
 
       log(`Connecting to server ${remote.name}`)
+      // A deliberate Connect is the user's signal to retry a cancelled or failed login.
+      await clearConnectionFailure(remote.name)
       // this might involve asking for a password...
       await getOrCreateRoot(remote.name) // if connection raises an exception don't mount any folder
+      // The root may already be healthy while the language server is paused after an SSO failure.
+      announceBrowserSsoLogin(remote.name)
 
       await storeTokens()
 
@@ -273,6 +289,8 @@ export class AdtCommands {
       extensionContext.subscriptions.push(UnitTestRunner.get(connectionID).controller)
       log(`Connected to server ${remote.name}`)
     } catch (e) {
+      // Folder removal and the Browser SSO helper use cancellation for expected user actions.
+      if (e instanceof CancellationError) return
       const body = typeof e === "object" && (e as any)?.response?.body
       if (body) log(body)
       const isMissing = (e: any) => !!`${e}`.match("name.*org.freedesktop.secrets")
@@ -303,7 +321,7 @@ export class AdtCommands {
           return commands.executeCommand(AbapFsCommands.connectionManager)
         }
         if (action === "Change Password") {
-          return commands.executeCommand(AbapFsCommands.changePassword, { connection: name })
+          return commands.executeCommand(AbapFsCommands.changePassword, name)
         }
         return
       }
@@ -344,8 +362,13 @@ export class AdtCommands {
       const abapFolders =
         workspace.workspaceFolders?.filter(folder => folder.uri.scheme === ADTSCHEME) || []
 
-      // Log out from all connections and clear cached data
-      await disconnect()
+      // Pass mounted IDs so Browser SSO cookies are cleared even when no client was loaded.
+      // Folder removal still proceeds if SAP logout fails or times out.
+      try {
+        await disconnect(abapFolders.map(folder => folder.uri.authority))
+      } catch (e) {
+        log(`[disconnect] SAP logout or cleanup failed: ${caughtToString(e)}`)
+      }
 
       // Remove all ABAP folders from workspace
       if (abapFolders.length > 0) {
@@ -383,53 +406,35 @@ export class AdtCommands {
       const activator = AdtObjectActivator.get(uri.authority)
       const editor = findEditor(uri.toString())
 
-      await window.withProgress(
+      const result = await window.withProgress(
         { location: ProgressLocation.Notification, title: "Activating..." },
         async progress => {
-          progress.report({ message: "Validating object..." })
+          const report = (message: string) => progress.report({ message })
+          report("Validating object...")
           const obj = await findAbapObject(uri)
+          const documents = workspace.textDocuments.filter(
+            document => document.uri.toString() === uri.toString()
+          )
+          await saveBeforeActivation(documents, report)
 
-          // Enhanced save logic with better error handling
-          if (editor && editor.document.isDirty) {
-            progress.report({ message: "Saving changes..." })
-            const saved = await editor.document.save()
-            if (!saved) {
-              throw new Error(
-                "Failed to save file before activation. Please save manually and try again."
-              )
-            }
-            // Small delay to ensure save is completed
-            await new Promise(resolve => setTimeout(resolve, 100))
-          }
-
-          progress.report({ message: "Activating object..." })
-          const { ok, summary } = await activator.activate(obj, uri)
-          if (!ok) {
-            throw new Error(summary || "Activation failed; see ABAP FS output for details")
-          }
-
-          if (editor === window.activeTextEditor) {
+          report("Activating object...")
+          const activation = await activator.activate(obj, uri, true, documents[0]?.getText())
+          if (activation.ok && editor === window.activeTextEditor) {
             await workspace.fs.stat(uri)
             await showHideActivate(editor)
           }
+          return activation
         }
       )
 
-      // Show success message
+      if (result.cancelled) return
+      if (!result.ok) {
+        throw new Error(result.summary || "Activation failed; see ABAP FS output for details")
+      }
       const objectName = uri.path.split("/").pop() || "Object"
       window.showInformationMessage(`✅ ${objectName} activated successfully`)
     } catch (e) {
-      const errorMessage = caughtToString(e)
-
-      const action = await window.showErrorMessage(
-        `Activation failed: ${errorMessage}`,
-        "Show activation log"
-      )
-      if (action === "Show activation log") {
-        channel.show(true)
-      }
-      // Don't re-throw or show additional notifications - user already saw the summary
-      return
+      await showActivationError(`Activation failed: ${caughtToString(e)}`)
     }
   }
 
@@ -449,8 +454,10 @@ export class AdtCommands {
       const result = await window.withProgress(
         { location: ProgressLocation.Notification, title: "Loading unactivated objects..." },
         async progress => {
-          progress.report({ message: "Saving pending changes..." })
-          await saveDirtyAdtDocuments(connectionId)
+          const documents = workspace.textDocuments.filter(
+            document => document.uri.scheme === ADTSCHEME && document.uri.authority === connectionId
+          )
+          await saveBeforeActivation(documents, message => progress.report({ message }))
 
           progress.report({ message: "Loading unactivated objects..." })
           const activationResult = await activator.activateMultiple(true)
@@ -489,15 +496,7 @@ export class AdtCommands {
         `✅ Activated ${result.selectedCount || 0} object${result.selectedCount === 1 ? "" : "s"}`
       )
     } catch (e) {
-      const errorMessage = caughtToString(e)
-
-      const action = await window.showErrorMessage(
-        `Multiple activation failed: ${errorMessage}`,
-        "Show activation log"
-      )
-      if (action === "Show activation log") {
-        channel.show(true)
-      }
+      await showActivationError(`Multiple activation failed: ${caughtToString(e)}`)
     }
   }
 
@@ -515,10 +514,11 @@ export class AdtCommands {
     try {
       const uri = currentUri()
       if (!uri) return
-      const client = getClient(uri.authority)
+      const client = await getOrCreateClient(uri.authority)
       const fsRoot = await pickAdtRoot(uri)
       if (!fsRoot) return
-      const file = uriRoot(fsRoot.uri).getNode(uri.path)
+      const root = await getOrCreateRoot(fsRoot.uri.authority)
+      const file = await root.getNodeAsync(uri.path)
       const clas = isAbapFile(file) && isAbapClassInclude(file.object) && file.object.parent
       if (clas) {
         const text = await client.runClass(clas.name)
@@ -720,7 +720,7 @@ export class AdtCommands {
       const transportPicker = additionalOptions?.transportRequest
         ? async (objContentPath: string, devclass: string, transportLayer: string) => {
             const sel = await pickTransportProgrammatically(
-              getClient(connId),
+              await getOrCreateClient(connId),
               additionalOptions.transportRequest!,
               objContentPath,
               devclass,
@@ -837,7 +837,8 @@ export class AdtCommands {
       const fsRoot = await pickAdtRoot(uri)
       if (!fsRoot) return
       logTelemetry("command_sap_gui_called", { connectionId: fsRoot.uri.authority })
-      const file = uriRoot(fsRoot.uri).getNode(uri.path)
+      const root = await getOrCreateRoot(fsRoot.uri.authority)
+      const file = await root.getNodeAsync(uri.path)
       if (!isAbapStat(file)) return
 
       await AdtCommands.autoStartDebuggerIfNeeded(fsRoot.uri.authority)
@@ -865,7 +866,8 @@ export class AdtCommands {
       if (!fsRoot) return
       logTelemetry("command_sap_gui_embedded_called", { connectionId: fsRoot.uri.authority })
 
-      const file = uriRoot(fsRoot.uri).getNode(uri.path)
+      const root = await getOrCreateRoot(fsRoot.uri.authority)
+      const file = await root.getNodeAsync(uri.path)
       if (!isAbapStat(file)) {
         window.showErrorMessage("Current file is not an ABAP object")
         return
@@ -896,7 +898,7 @@ export class AdtCommands {
         return
       }
 
-      const client = getClient(connectionId)
+      const client = await getOrCreateClient(connectionId)
 
       // 2. Search for transaction code with QuickPick that allows Enter
       const quickPick = window.createQuickPick()
@@ -1003,7 +1005,8 @@ export class AdtCommands {
       const fsRoot = await pickAdtRoot(uri)
       if (!fsRoot) return
       logTelemetry("command_sap_gui_browser_called", { connectionId: fsRoot.uri.authority })
-      const file = uriRoot(fsRoot.uri).getNode(uri.path)
+      const root = await getOrCreateRoot(fsRoot.uri.authority)
+      const file = await root.getNodeAsync(uri.path)
       if (!isAbapStat(file)) return
 
       await AdtCommands.autoStartDebuggerIfNeeded(fsRoot.uri.authority)
@@ -1068,7 +1071,7 @@ export class AdtCommands {
       const useDefault = "$(check) Use Default"
       let variantItems: { label: string; description?: string; value: string }[] = []
       try {
-        const client = getClient(state.uri.authority)
+        const client = await getOrCreateClient(state.uri.authority)
         const variants = await listAtcVariants(client)
         variantItems = variants.map(v => ({
           label: v.name,
@@ -1140,7 +1143,7 @@ export class AdtCommands {
 
     await manager.clearPassword(remote.name, remote.username)
     await manager.savePassword(remote.name, remote.username, newPassword)
-    clearConnectionFailure(remote.name)
+    await clearConnectionFailure(remote.name)
     const connectNow = await window.showQuickPick(["Yes", "No"], {
       title: "Password updated",
       placeHolder: `Connect to system "${remote.name}" now?`
@@ -1189,7 +1192,7 @@ export class AdtCommands {
 
           try {
             let created
-            const client = getClient(uri.authority)
+            const client = await getOrCreateClient(uri.authority)
 
             progress.report({ message: "Selecting transport..." })
             const transport = await selectTransport(obj.contentsPath(), "", client, true)

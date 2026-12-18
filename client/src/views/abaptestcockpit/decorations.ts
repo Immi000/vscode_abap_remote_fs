@@ -1,4 +1,4 @@
-import { DecorationOptions, ExtensionContext, Position, Range, workspace } from "vscode"
+import { type DecorationOptions, type ExtensionContext, Position, Range, workspace } from "vscode"
 import { funWindow as window } from "../../services/funMessenger"
 import { atcProvider } from "."
 import { AtcFind, hasExemption } from "./view"
@@ -52,8 +52,8 @@ export function getATCDecorations(fileUri?: string) {
               : "Info",
         message: finding.finding.messageTitle,
         checkTitle: finding.finding.checkTitle,
-        hasExemption: !!finding.finding.exemptionApproval,
-        decorationType: !!finding.finding.exemptionApproval
+        hasExemption: hasExemption(finding.finding),
+        decorationType: hasExemption(finding.finding)
           ? "exempted"
           : finding.finding.priority === 1
             ? "error"
@@ -79,8 +79,8 @@ export function getATCDecorations(fileUri?: string) {
             : "Info",
       message: finding.finding.messageTitle,
       checkTitle: finding.finding.checkTitle,
-      hasExemption: !!finding.finding.exemptionApproval,
-      decorationType: !!finding.finding.exemptionApproval
+      hasExemption: hasExemption(finding.finding),
+      decorationType: hasExemption(finding.finding)
         ? "exempted"
         : finding.finding.priority === 1
           ? "error"
